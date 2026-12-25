@@ -95,6 +95,7 @@ export interface Settings {
   igdbSecret: string;
   steamKey: string;
   steamUser: string;
+  openSubtitlesKey: string;
   audioLang: string;
   subLang: string;
   /** plateformes en ligne auxquelles j'ai accès */

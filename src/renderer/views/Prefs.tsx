@@ -40,6 +40,10 @@ export function Prefs() {
         <p>Tes plateformes passent en premier quand tu cliques sur « Regarder en ligne ».</p>
         <Platforms />
         <div className="fields"><label className="field"><span>Pays</span><select value={settings.country} onChange={(e) => void save({ country: e.target.value })}><option value="">Celui du Mac</option>{COUNTRIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
+        <h3>Sous-titres français des anime</h3>
+        <p>La clé OpenSubtitles permet de chercher automatiquement un sous-titre français lorsqu'un anime local n'en contient pas.</p>
+        <div className="fields">{key("openSubtitlesKey", "Clé API OpenSubtitles")}</div>
+        <p>{site("https://www.opensubtitles.com/consumers", "Obtenir une clé OpenSubtitles")}</p>
       </section>
       <section>
         <h2>Importer mon historique</h2>
