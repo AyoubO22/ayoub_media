@@ -274,6 +274,8 @@ try {
     await place(/^9 /);
     await closeReader();
   });
+  /** Attend que la page ne bouge plus : une machine chargée met plus longtemps à finir un défilement. */
+  const settle = async () => { let was = "", n = 0; await until("page posée", async () => { const now = await page.evaluate(() => { const b = document.querySelector(".book-scroll"); return `${b.scrollTop} ${b.scrollHeight} ${document.querySelector(".rb-pct").innerText}`; }); n = now === was ? n + 1 : 0; was = now; await page.waitForTimeout(80); return n >= 4; }); };
   await step("epub : sans script, défilement, sommaire, aperçu, recherche, apparence, reprise", async () => {
     await openSheet("Livres", "La Lande");
     await page.locator(".hero .primary").click();
@@ -285,11 +287,11 @@ try {
     // tout le livre défile d'un seul tenant, chapitre après chapitre
     await page.mouse.move(600, 400);
     await until("défilement jusqu'au chapitre 2", async () => { await page.mouse.wheel(0, 500); await page.waitForTimeout(60); return /Chapitre 2/.test(await page.locator(".rb-title").innerText()); });
-    const before = await pct(); assert.ok(before > 15, `${before} %`);
+    await settle(); const before = await pct(); assert.ok(before > 15, `${before} %`);
     // plus grand : la ligne lue reste là
     await page.getByRole("button", { name: "Apparence du texte" }).click();
     await page.getByLabel("Taille", { exact: true }).fill("26"); await page.getByRole("button", { name: "Large", exact: true }).click(); await page.getByRole("button", { name: "Sépia" }).click();
-    await page.waitForTimeout(1500); await shot("08-epub-apparence");
+    await page.waitForTimeout(1500); await settle(); await shot("08-epub-apparence");
     assert.equal(await page.evaluate(() => { const d = document.querySelector(".epub-box iframe").contentDocument; return getComputedStyle(d.body).fontSize + getComputedStyle(document.querySelector(".book-sheet")).backgroundColor; }), "26pxrgb(246, 236, 212)");
     assert.ok(Math.abs((await pct()) - before) <= 6, `${before} % puis ${await pct()} %`);
     await page.keyboard.press("Escape");
@@ -348,7 +350,7 @@ try {
       return { bad: bad.slice(0, 5), sheets: b.querySelectorAll(".book-sheet").length, off: [...b.querySelectorAll(".book-sheet")].map((x) => Math.round(x.getBoundingClientRect().top - top)).find((y) => y > -20) };
     });
     let w0 = await stray(); assert.deepEqual(w0.bad, []); assert.ok(w0.sheets > 5);
-    for (let n = 1; n <= 3; n++) { const y = (await view()).top; await page.keyboard.press("ArrowRight"); await until("page suivante", async () => (await view()).top > y + 300); await page.waitForTimeout(550); w0 = await stray(); assert.deepEqual([w0.bad, Math.abs(w0.off - 13) <= 2], [[], true], JSON.stringify(w0)); }
+    for (let n = 1; n <= 3; n++) { const y = (await view()).top; await page.keyboard.press("ArrowRight"); await until("page suivante", async () => (await view()).top > y + 300); await settle(); w0 = await stray(); assert.deepEqual([w0.bad, Math.abs(w0.off - 13) <= 2], [[], true], JSON.stringify(w0)); }
     await shot("08-epub-feuilles");
     await page.keyboard.press("Home"); await page.evaluate(() => { document.querySelector(".book-scroll").scrollTop = 0; }); await page.waitForTimeout(300);
     const seen = new Set(); let empty = 0, jumps = 0, v = await view();
