@@ -66,3 +66,16 @@ jobs:
           name: Ayoub-Media-${{ matrix.arch == 'arm64' && 'puce-Apple' || 'Intel' }}
           path: release/*.dmg
           if-no-files-found: error
+  # main + tous les essais réussis = une release, que l'app installe toute seule
+  release:
+    needs: dmg
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { pattern: Ayoub-Media-*, path: dl }
+      - run: |
+          for n in puce-Apple Intel; do mv dl/Ayoub-Media-$n/*.dmg "Ayoub-Media-$n.dmg"; done
+          gh release create "v1.0.$N" Ayoub-Media-*.dmg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ayoub Media 1.0.$N" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}", N: "${{ github.run_number }}" }

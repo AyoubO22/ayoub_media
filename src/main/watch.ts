@@ -6,7 +6,7 @@ import { anilistStreams, bestMatch, search, tmdbProviders } from "./catalogs.ts"
 const tidy = (s: string) => s.replace(/\s+(Standard )?with Ads$/i, "").replace(/\s+(Amazon|Apple TV) Channel$/i, "").trim();
 /** « Episode 8 - Titre » → 8 */
 export const episodeIn = (title: string) => { const m = /\bepisode\s+(\d+)\b/i.exec(title); return m ? Number(m[1]) : undefined; };
-export const justwatch = (title: string, country: string) => `https://www.justwatch.com/${country === "FR" ? "fr/recherche" : country === "BE" ? "be/recherche" : country === "CH" ? "ch/recherche" : "us/search"}?q=${encodeURIComponent(title)}`;
+export const justwatch = (title: string, country: string) => `https://www.justwatch.com/${country === "FR" ? "fr/recherche" : country === "BE" ? "be/recherche" : country === "CH" ? "ch/Suche" : "us/search"}?q=${encodeURIComponent(title)}`;
 
 /** Mes plateformes d'abord, puis le gratuit, puis les liens qui mènent droit à l'épisode. */
 export function rank(places: Place[], mine: string[]): Place[] {

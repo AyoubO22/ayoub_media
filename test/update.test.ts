@@ -14,12 +14,15 @@ const run = (n: number, more = {}) => ({ id: n * 10, run_number: n, conclusion: 
 
 test("mise à jour : choix de la version, clé jamais envoyée ailleurs, empreinte", async () => {
   const leaks: unknown[] = [];
+  let releases: unknown[] | null = null;
   const other = createServer((q, r) => { leaks.push(q.headers.authorization); r.end(data); });
   await new Promise<void>((ok) => other.listen(0, "127.0.0.1", ok));
   const there = `http://127.0.0.1:${(other.address() as any).port}/f`;
   const srv = createServer((q, r) => {
     if (q.headers.authorization !== "Bearer bonne") { r.writeHead(401).end("{}"); return; }
     if (q.url!.endsWith("/zip")) { r.writeHead(302, { location: there }).end(); return; }
+    if (q.url!.includes("/releases/assets/")) { assert.equal(q.headers.accept, "application/octet-stream"); r.writeHead(302, { location: there }).end(); return; }
+    if (q.url!.includes("/releases")) { if (releases) r.end(JSON.stringify(releases)); else r.writeHead(403).end("{}"); return; }
     const m = q.url!.match(/runs\/(\d+)\/artifacts/);
     r.end(JSON.stringify(m ? { artifacts: m[1] === "130" ? [{ id: 7, name: "Ayoub-Media-puce-Apple", expired: true, digest: `sha256:${sha}` }] : ["Ayoub-Media-Intel", "Ayoub-Media-puce-Apple"].map((name, i) => ({ id: i, name, expired: false, digest: `sha256:${sha}`, size_in_bytes: data.length })) }
       : { workflow_runs: [run(9), run(12), run(11), run(13), run(20, { head_repository: { id: 2 } }), run(21, { conclusion: "failure" })] }));
@@ -35,6 +38,13 @@ test("mise à jour : choix de la version, clé jamais envoyée ailleurs, emprein
     await download(o, "bonne", f, () => {});
     assert.deepEqual(await readFile(f), data);
     assert.deepEqual(leaks, [undefined]);
+    const rel = (n: number, more = {}) => ({ tag_name: `v1.0.${n}`, assets: [{ id: n, name: "Ayoub-Media-puce-Apple.dmg", state: "uploaded", digest: `sha256:${sha}`, size: data.length }], ...more });
+    releases = [rel(9), rel(30), rel(28), rel(31, { draft: true }), rel(32, { assets: [] }), rel(33, { prerelease: true })];
+    const p = (await findUpdate("bonne", 10, "arm64", base))!;
+    assert.deepEqual([p.version, p.dmg], ["1.0.30", true]);
+    await download(p, "bonne", f, () => {}); assert.deepEqual(await readFile(f), data); assert.deepEqual(leaks, [undefined, undefined]);
+    assert.equal(await findUpdate("bonne", 32, "arm64", base), null); // jamais une fabrication quand les releases sont lisibles
+    releases = []; assert.equal((await findUpdate("bonne", 10, "arm64", base))!.version, "1.0.12");
     await assert.rejects(download({ ...o, sha256: "0".repeat(64) }, "bonne", f, () => {}), /abîmé/);
   } finally { srv.close(); other.close(); }
   assert.equal(buildNumber("1.0.42"), 42); assert.equal(buildNumber("0.1.0"), 0);
