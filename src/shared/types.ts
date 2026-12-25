@@ -64,12 +64,18 @@ export interface CatalogResult {
   creator?: string;
   year?: string;
   image?: string;
+  /** autres adresses de pochette, si la première ne répond pas */
+  images?: string[];
   genres?: string[];
   synopsis?: string;
   total?: number;
   isbn?: string;
   url?: string;
   steamId?: string;
+  /** musique : « Album », « Single », « Titre »… */
+  format?: string;
+  /** musique : extrait de 30 secondes */
+  preview?: string;
 }
 
 export interface Root {

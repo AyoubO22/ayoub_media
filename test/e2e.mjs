@@ -393,6 +393,25 @@ try {
     await page.getByLabel("Rechercher dans ma bibliothèque").fill("lina"); await page.locator(".card", { hasText: "La Traversée" }).waitFor();
     await page.evaluate(() => { document.documentElement.dataset.cfTheme = "light"; }); await nav("Films"); await page.getByRole("button", { name: "Cover Flow" }).click(); await page.waitForTimeout(900); await shot("15-clair");
   });
+  await step("cover flow : une fiche ajoutée ou déplacée reste visible", async () => {
+    await nav("Jeux"); await page.getByRole("button", { name: "Cover Flow" }).click();
+    const seen = () => page.evaluate(() => [...document.querySelectorAll(".cf-card")].map((c) => ({ t: c.getAttribute("aria-label"), v: getComputedStyle(c).visibility, o: Number(c.style.opacity) })));
+    await until("un seul jeu", async () => (await seen()).length === 1);
+    // l'app est déjà affichée quand la fiche arrive en tête
+    await page.evaluate(() => window.bridge.call("create", [{ kind: "jeu", title: "Phantom Essai" }]));
+    const two = await until("deux jeux", async () => { const l = await seen(); return l.length === 2 && l; });
+    assert.match(two[0].t, /Phantom Essai/);
+    assert.ok(two.every((c) => c.v === "visible" && c.o > 0.5), JSON.stringify(two));
+    // sans pochette, le titre doit se lire
+    assert.match(await page.locator(".cf-card .cf-face").first().innerText(), /Phantom Essai/);
+    // même nombre de fiches, autre ordre
+    await page.getByLabel("Trier par").selectOption("titre"); await page.waitForTimeout(300);
+    assert.ok((await seen()).every((c) => c.v === "visible"));
+    await page.getByLabel("Trier par").selectOption("recent");
+    const id = (await item("Phantom Essai")).id;
+    await page.evaluate((x) => window.bridge.call("remove", [x]), id);
+    await until("retirée", async () => { const l = await seen(); return l.length === 1 && l[0].v === "visible"; });
+  });
   await step("disque débranché puis déplacé", async () => {
     await rename(disk, `${disk}2`);
     await openSheet("Films", "Orage Lointain");

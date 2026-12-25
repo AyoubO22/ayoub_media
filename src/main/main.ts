@@ -109,12 +109,14 @@ function reach(id: string, fileId: string) {
 const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
 
 function fromCatalog(r: CatalogResult): Partial<Item> {
-  const { catalog, id, image: _image, ...rest } = r;
+  const { catalog, id, image: _image, images: _images, format: _format, preview: _preview, ...rest } = r;
   return { ...Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "url")), genres: r.genres ?? [], source: { catalog, id, url: r.url } };
 }
-async function tryCover(id: string, url?: string) {
-  if (!url) return;
-  try { await lib.setCover(id, await getImage(url)); } catch (e) { console.error("[pochette]", (e as Error).message); }
+async function tryCover(id: string, ...urls: (string | undefined)[]) {
+  for (const url of urls) {
+    if (!url) continue;
+    try { await lib.setCover(id, await getImage(url)); return; } catch (e) { console.error("[pochette]", (e as Error).message); }
+  }
 }
 /** Pochette tirée du fichier lui-même. */
 async function coverFromFile(id: string) {
@@ -144,8 +146,15 @@ async function enrich(jobs: typeof queue) {
     send("enrich", { done: total - queue.length - 1, total, title: item.title });
     try {
       if (job.image) await tryCover(item.id, job.image);
+      if (item.source && !item.cover) {
+        // fiche déjà identifiée, mais sa pochette n'était pas arrivée
+        const same = (await search(item.kind, item.title, settings)).find((r) => r.catalog === item.source!.catalog && r.id === item.source!.id);
+        if (same) await tryCover(item.id, same.image, ...(same.images ?? []));
+        await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
+      }
       if (!item.source) {
-        const hit = bestMatch(await search(item.kind, [item.title, item.kind === "livre" ? item.creator : ""].filter(Boolean).join(" "), settings), item.title, item.year);
+        const found = await search(item.kind, [item.title, item.kind === "livre" || item.kind === "musique" ? item.creator : ""].filter(Boolean).join(" "), settings);
+        const hit = bestMatch(found.filter((r) => r.format !== "Titre"), item.title, item.year);
         if (hit) {
           const full = await details(hit, settings);
           const now = lib.items.get(item.id);
@@ -153,7 +162,7 @@ async function enrich(jobs: typeof queue) {
             // ce que l'utilisateur ou son export a déjà rempli reste prioritaire
             const own = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
             await lib.update(item.id, { ...fromCatalog(full), ...own });
-            if (!now.cover) await tryCover(item.id, full.image);
+            if (!now.cover) await tryCover(item.id, full.image, ...(full.images ?? []));
           }
         }
         await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
@@ -205,13 +214,13 @@ const api = {
   async addFromCatalog(kind: Kind, r: CatalogResult, status: Item["status"]) {
     const full = await details(r, settings);
     const item = await lib.create({ ...fromCatalog(full), kind, title: full.title, status, startedAt: status === "encours" ? today() : undefined });
-    void tryCover(item.id, full.image);
+    void tryCover(item.id, full.image, ...(full.images ?? []));
     return item;
   },
   async applyCatalog(id: string, r: CatalogResult) {
     const full = await details(r, settings);
     const item = await lib.update(id, fromCatalog(full));
-    if (full.image) await tryCover(id, full.image);
+    await tryCover(id, full.image, ...(full.images ?? []));
     return lib.get(item.id);
   },
   create: (data: Partial<Item> & { kind: Kind; title: string }) => lib.create(data),

@@ -1,4 +1,4 @@
-// Recherche dans les catalogues publics. Sans clé : AniList, Open Library, TVmaze, Wikipédia, Steam, Apple.
+// Recherche dans les catalogues publics. Sans clé : AniList, Open Library, TVmaze, Wikipédia, Steam, Apple Music, Deezer, MusicBrainz.
 // Avec une clé gratuite : TMDB (films, séries en français) et IGDB (tous les jeux).
 import type { CatalogResult, Kind, Settings } from "../shared/types.ts";
 import { norm } from "../shared/kinds.ts";
@@ -39,16 +39,16 @@ async function tvmaze(q: string): Promise<CatalogResult[]> {
     image: s.image?.original ?? s.image?.medium, genres: s.genres, synopsis: strip(s.summary), url: s.url,
   }));
 }
-async function wikipediaFilms(q: string): Promise<CatalogResult[]> {
+async function wikipedia(q: string, what: "film" | "video game"): Promise<CatalogResult[]> {
   const params = new URLSearchParams({
-    action: "query", format: "json", formatversion: "2", generator: "search", gsrsearch: `${q} film`, gsrlimit: "20",
+    action: "query", format: "json", formatversion: "2", generator: "search", gsrsearch: `${q} ${what}`, gsrlimit: "20",
     prop: "pageimages|description|extracts|info", inprop: "url", piprop: "original", pilicense: "any", pilimit: "20", exintro: "1", explaintext: "1", exlimit: "20",
   });
   const data = await getJson(`https://en.wikipedia.org/w/api.php?${params}`);
   return (data.query?.pages ?? []).sort((a: any, b: any) => a.index - b.index)
-    .filter((p: any) => /\bfilm\b/i.test(p.description ?? "") && !/\b(series|list|franchise|soundtrack)\b/i.test(p.description))
+    .filter((p: any) => (what === "film" ? /\bfilm\b/i : /\bvideo game\b/i).test(p.description ?? "") && !/\b(series|list|franchise|soundtrack|character|developer|publisher|company)\b/i.test(p.description))
     .map((p: any): CatalogResult => ({
-      catalog: "wikipedia", id: String(p.pageid), title: p.title.replace(/\s*\([^)]*film\)$/i, ""), year: yearOf(p.description),
+      catalog: "wikipedia", id: String(p.pageid), title: p.title.replace(/\s*\([^)]*(film|video game)\)$/i, ""), year: yearOf(p.description),
       creator: p.description.match(/\b(?:directed )?by (.+)$/i)?.[1], image: p.original?.source, synopsis: p.extract, url: p.fullurl,
     }));
 }
@@ -99,17 +99,38 @@ async function googleBooks(q: string): Promise<CatalogResult[]> {
     isbn: v.industryIdentifiers?.find((i: any) => i.type === "ISBN_13")?.identifier, url: v.infoLink,
   }));
 }
-const STEAM_CDN = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps";
-export const steamCover = (id: string | number) => `${STEAM_CDN}/${id}/library_600x900.jpg`;
+const STEAM_CDN = "https://shared.akamai.steamstatic.com/store_item_assets/";
+export const steamCover = (id: string | number) => `${STEAM_CDN}steam/apps/${id}/library_600x900.jpg`;
+/** Les jeux récents ont une adresse de pochette imprévisible : Steam la donne ici. */
+async function steamArt(ids: string[]): Promise<Map<string, string[]>> {
+  const input = { ids: ids.map((id) => ({ appid: Number(id) })), context: { language: "french", country_code: "FR", steam_realm: 1 }, data_request: { include_assets: true } };
+  const data = await getJson(`https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=${encodeURIComponent(JSON.stringify(input))}`);
+  return new Map((data.response?.store_items ?? []).map((g: any) => {
+    const a = g.assets ?? {};
+    // la verticale d'abord, sinon le bandeau
+    return [String(g.appid ?? g.id), [a.library_capsule_2x, a.library_capsule, a.hero_capsule, a.header].filter(Boolean).map((f: string) => STEAM_CDN + String(a.asset_url_format).replace("${FILENAME}", f))];
+  }));
+}
 async function steam(q: string): Promise<CatalogResult[]> {
   const data = await getJson(`https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(q)}&cc=fr&l=french`);
-  return (data.items ?? []).filter((i: any) => i.type === "app" && !/\b(soundtrack|ost|artbook|dlc|season pass|demo)\b/i.test(i.name)).map((i: any) => ({
-    catalog: "steam", id: String(i.id), steamId: String(i.id), title: i.name.replace(/[™®]/g, "").trim(), image: steamCover(i.id), url: `https://store.steampowered.com/app/${i.id}/`,
-  }));
+  const games = (data.items ?? []).filter((i: any) => i.type === "app" && !/\b(soundtrack|ost|artbook|dlc|season pass|demo)\b/i.test(i.name));
+  const art = games.length ? await steamArt(games.map((i: any) => String(i.id))).catch(() => new Map<string, string[]>()) : new Map<string, string[]>();
+  return games.map((i: any) => {
+    const [image, ...images] = [...(art.get(String(i.id)) ?? []), steamCover(i.id), `${STEAM_CDN}steam/apps/${i.id}/header.jpg`];
+    return { catalog: "steam", id: String(i.id), steamId: String(i.id), title: i.name.replace(/[™®]/g, "").trim(), image, images, url: `https://store.steampowered.com/app/${i.id}/` };
+  });
 }
 async function steamDetails(r: CatalogResult): Promise<CatalogResult> {
   const d = (await getJson(`https://store.steampowered.com/api/appdetails?appids=${r.id}&l=french`))[r.id]?.data;
   return d ? { ...r, creator: d.developers?.join(", "), year: yearOf(d.release_date?.date), genres: (d.genres ?? []).map((g: any) => g.description), synopsis: strip(d.short_description) } : r;
+}
+/** Steam, puis Wikipédia pour les jeux qui n'y sont pas (Nintendo, PlayStation, anciens). */
+async function games(q: string): Promise<CatalogResult[]> {
+  const [a, b] = await Promise.allSettled([steam(q), wikipedia(q, "video game")]);
+  if (a.status === "rejected" && b.status === "rejected") throw a.reason;
+  const first = a.status === "fulfilled" ? a.value : [];
+  const known = new Set(first.map((r) => norm(r.title)));
+  return [...first, ...(b.status === "fulfilled" ? b.value : []).filter((r) => !known.has(norm(r.title)))];
 }
 let twitch = { id: "", value: "", expires: 0 };
 async function igdb(q: string, k: Keys): Promise<CatalogResult[]> {
@@ -129,12 +150,77 @@ async function igdb(q: string, k: Keys): Promise<CatalogResult[]> {
     genres: (g.genres ?? []).map((x: any) => x.name), synopsis: g.summary, url: g.url,
   }));
 }
-async function apple(q: string): Promise<CatalogResult[]> {
-  const data = await getJson(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, entity: "album", limit: "20", country: "FR" })}`);
-  return (data.results ?? []).map((a: any) => ({
-    catalog: "apple", id: String(a.collectionId), title: a.collectionName, creator: a.artistName, year: yearOf(a.releaseDate),
-    image: a.artworkUrl100?.replace("100x100", "1000x1000"), genres: a.primaryGenreName ? [a.primaryGenreName] : [], url: a.collectionViewUrl,
+// ---------- musique ----------
+const appleArt = (u?: string) => u?.replace(/\d+x\d+(bb)?/, "1000x1000$1");
+async function apple(q: string, entity: "album" | "song", country = "FR"): Promise<CatalogResult[]> {
+  const data = await getJson(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, media: "music", entity, limit: "40", country })}`);
+  return (data.results ?? []).map((a: any): CatalogResult => entity === "album" ? {
+    catalog: "apple", id: String(a.collectionId), title: a.collectionName.replace(/ - (Single|EP)$/, ""), creator: a.artistName, year: yearOf(a.releaseDate),
+    format: a.collectionName.match(/ - (Single|EP)$/)?.[1] ?? "Album", image: appleArt(a.artworkUrl100), genres: a.primaryGenreName ? [a.primaryGenreName] : [], url: a.collectionViewUrl,
+  } : {
+    catalog: "apple", id: String(a.trackId), title: a.trackName, creator: a.artistName, year: yearOf(a.releaseDate), format: "Titre", preview: a.previewUrl,
+    image: appleArt(a.artworkUrl100), genres: a.primaryGenreName ? [a.primaryGenreName] : [], synopsis: a.collectionName ? `Titre de l'album « ${a.collectionName} ».` : "", url: a.trackViewUrl,
+  });
+}
+async function deezer(q: string, what: "album" | "track"): Promise<CatalogResult[]> {
+  const data = await getJson(`https://api.deezer.com/search/${what}?limit=40&q=${encodeURIComponent(q)}`);
+  return (data.data ?? []).map((d: any): CatalogResult => ({
+    catalog: "deezer", id: `${what}/${d.id}`, title: d.title, creator: d.artist?.name, url: d.link,
+    format: what === "track" ? "Titre" : d.record_type === "single" ? "Single" : d.record_type === "ep" ? "EP" : "Album", image: (what === "track" ? d.album : d)?.cover_xl,
+    ...(what === "track" ? { preview: d.preview || undefined, synopsis: d.album?.title ? `Titre de l'album « ${d.album.title} ».` : "" } : {}),
   }));
+}
+async function deezerDetails(r: CatalogResult): Promise<CatalogResult> {
+  const d = await getJson(`https://api.deezer.com/${r.id}`);
+  return { ...r, year: yearOf(d.release_date) ?? r.year, genres: (d.genres?.data ?? []).map((g: any) => g.name) };
+}
+/** Pour ce que les plateformes n'ont pas : raretés, autoproductions, vieux disques. */
+async function musicbrainz(q: string): Promise<CatalogResult[]> {
+  const data = await getJson(`https://musicbrainz.org/ws/2/release-group?fmt=json&limit=20&query=${encodeURIComponent(q.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, " "))}`);
+  return (data["release-groups"] ?? []).filter((g: any) => g.score >= 60).map((g: any): CatalogResult => ({
+    catalog: "musicbrainz", id: g.id, title: g.title, creator: (g["artist-credit"] ?? []).map((a: any) => a.name).join(", "), year: yearOf(g["first-release-date"]),
+    format: g["primary-type"] ?? "Album", image: `https://coverartarchive.org/release-group/${g.id}/front-500`, url: `https://musicbrainz.org/release-group/${g.id}`,
+  }));
+}
+/** Albums et titres de plusieurs catalogues, sans doublon, les plus proches de la demande d'abord. */
+export function mergeMusic(lists: CatalogResult[][], q: string): CatalogResult[] {
+  const words = norm(q).split(" ").filter(Boolean), whole = words.join(" ");
+  const seen = new Set<string>();
+  const out: { r: CatalogResult; score: number }[] = [];
+  // à tour de rôle, pour que l'ordre de chaque catalogue compte autant
+  for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) {
+    const r = l[i];
+    if (!r?.title) continue;
+    const title = norm(r.title), artist = norm(r.creator ?? "");
+    const key = `${r.format === "Titre"}|${title}|${artist.split(" ").slice(0, 2).join(" ")}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const hay = ` ${title} ${artist} `, plain = norm(r.title.replace(/\s*[([].*$/, ""));
+    let score = words.filter((w) => hay.includes(` ${w}`)).length / words.length * 10;
+    if (title === whole || plain === whole) score += 3;
+    if (artist === whole) score += 3;
+    if (whole === `${plain} ${artist}` || whole === `${artist} ${plain}`) score += 4;
+    if (/\b(karaoke|tribute|made famous|cover version|in the style of|8 bit|lullaby)\b/.test(hay) && !/karaoke|tribute|cover|8 bit|lullaby/.test(whole)) score -= 6;
+    out.push({ r, score: score - i * 0.03 });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 80).map((x) => x.r);
+}
+async function music(q: string): Promise<CatalogResult[]> {
+  const wave = async (...jobs: Promise<CatalogResult[]>[]) => {
+    const all = await Promise.allSettled(jobs);
+    return { lists: all.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])), error: all.every((x) => x.status === "rejected") ? (all[0] as PromiseRejectedResult).reason : null };
+  };
+  const one = await wave(apple(q, "album"), deezer(q, "album"), apple(q, "song"), deezer(q, "track"));
+  let list = mergeMusic(one.lists, q);
+  // rien de vraiment proche : on élargit
+  const words = norm(q).split(" ");
+  const good = list.filter((r) => { const hay = norm(`${r.title} ${r.creator}`); return words.every((w) => hay.includes(w)); });
+  if (good.length < 4) {
+    const two = await wave(apple(q, "album", "US"), musicbrainz(q));
+    if (one.error && two.error) throw one.error;
+    list = mergeMusic([...one.lists, ...two.lists], q);
+  }
+  return list;
 }
 
 /** Essaie chaque source dans l'ordre, jusqu'à en trouver une qui réponde quelque chose. */
@@ -154,13 +240,13 @@ async function firstOf(...tries: (() => Promise<CatalogResult[]>)[]): Promise<Ca
 
 export function search(kind: Kind, q: string, k: Keys): Promise<CatalogResult[]> {
   switch (kind) {
-    case "film": return k.tmdbKey ? tmdbSearch("movie", q, k.tmdbKey) : wikipediaFilms(q);
+    case "film": return k.tmdbKey ? tmdbSearch("movie", q, k.tmdbKey) : wikipedia(q, "film");
     case "serie": return k.tmdbKey ? tmdbSearch("tv", q, k.tmdbKey) : tvmaze(q);
     case "anime": return firstOf(() => anilist(q, "ANIME"), () => jikan(q, "anime"));
     case "manga": return firstOf(() => anilist(q, "MANGA"), () => jikan(q, "manga"));
     case "livre": return firstOf(() => openLibrary(q), () => googleBooks(q));
-    case "jeu": return k.igdbId && k.igdbSecret ? igdb(q, k) : steam(q);
-    case "musique": return apple(q);
+    case "jeu": return k.igdbId && k.igdbSecret ? igdb(q, k) : games(q);
+    case "musique": return music(q);
   }
 }
 
@@ -169,6 +255,7 @@ export async function details(r: CatalogResult, k: Keys): Promise<CatalogResult>
   try {
     if (r.catalog.startsWith("tmdb-") && k.tmdbKey) return await tmdbDetails(r, k.tmdbKey);
     if (r.catalog === "openlibrary") return await openLibraryDetails(r);
+    if (r.catalog === "deezer") return await deezerDetails(r);
     if (r.catalog === "steam") return await steamDetails(r);
   } catch (e) { console.error("[catalogue]", (e as Error).message); }
   return r;

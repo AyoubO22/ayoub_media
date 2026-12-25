@@ -543,8 +543,15 @@ export function CoverFlow({
 	)
 
 	const registerRef = useCallback((index: number, el: HTMLDivElement | null) => {
+		if (cardRefs.current[index] === el) return
 		cardRefs.current[index] = el
+		// Another element took this slot (item added, removed or re-sorted): it
+		// starts hidden, so what we knew about the previous one is void.
+		delete shownRef.current[index]
 	}, [])
+
+	// Runs after every commit, once the refs above are up to date.
+	useLayoutEffect(() => apply(posRef.current))
 
 	// ---- Scrubber: click or drag along it to jump ----
 	const scrubbingRef = useRef(false)
@@ -724,7 +731,7 @@ const Card = memo(function Card({ item, index, domId, selected, load, reflection
 		/>
 	) : (
 		<div className="cf-art cf-art-empty" style={item.color ? { background: item.color } : undefined}>
-			{item.color ? null : <span>{item.title}</span>}
+			<span style={item.color ? { color: "#fff" } : undefined}>{item.title}</span>
 		</div>
 	)
 
