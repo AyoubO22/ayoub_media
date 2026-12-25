@@ -278,7 +278,7 @@ try {
     await page.getByRole("button", { name: "Apparence du texte" }).click();
     await page.getByLabel("Taille", { exact: true }).fill("26"); await page.getByRole("button", { name: "Large", exact: true }).click(); await page.getByRole("button", { name: "Sépia" }).click();
     await page.waitForTimeout(1500); await shot("08-epub-apparence");
-    assert.equal(await page.evaluate(() => { const d = document.querySelector(".epub-box iframe").contentDocument; return getComputedStyle(d.body).fontSize + getComputedStyle(d.body).backgroundColor; }), "26pxrgb(246, 236, 212)");
+    assert.equal(await page.evaluate(() => { const d = document.querySelector(".epub-box iframe").contentDocument; return getComputedStyle(d.body).fontSize + getComputedStyle(document.querySelector(".book-sheet")).backgroundColor; }), "26pxrgb(246, 236, 212)");
     assert.ok(Math.abs((await pct()) - before) <= 6, `${before} % puis ${await pct()} %`);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Sommaire" }).click(); await page.waitForTimeout(300); await shot("08-epub-sommaire");
@@ -325,6 +325,20 @@ try {
     });
     await page.frameLocator(".epub-box iframe").first().getByText("Étape 1, passage 1.").waitFor();
     await page.waitForTimeout(900); await page.mouse.move(700, 450);
+    // de vraies feuilles : aucune ligne dans l'espace entre deux pages, et les flèches vont de page en page
+    const stray = () => page.evaluate(() => {
+      const b = document.querySelector(".book-scroll"), top = b.getBoundingClientRect().top, bad = [];
+      for (const p of b.querySelectorAll(".book-part")) {
+        const f = p.querySelector("iframe"), sheets = [...p.querySelectorAll(".book-sheet")].map((x) => x.getBoundingClientRect()); if (!f) continue;
+        const o = f.getBoundingClientRect();
+        for (const e of f.contentDocument.querySelectorAll("h1, p, img")) for (const r of e.getClientRects()) if (r.height > 1 && !sheets.some((q) => o.top + r.top >= q.top && o.top + r.bottom <= q.bottom && o.left + r.left >= q.left && o.left + r.right <= q.right)) bad.push([e.textContent.slice(0, 20) || e.tagName, Math.round(r.top), Math.round(r.height)]);
+      }
+      return { bad: bad.slice(0, 5), sheets: b.querySelectorAll(".book-sheet").length, off: [...b.querySelectorAll(".book-sheet")].map((x) => Math.round(x.getBoundingClientRect().top - top)).find((y) => y > -20) };
+    });
+    let w0 = await stray(); assert.deepEqual(w0.bad, []); assert.ok(w0.sheets > 5);
+    for (let n = 1; n <= 3; n++) { const y = (await view()).top; await page.keyboard.press("ArrowRight"); await until("page suivante", async () => (await view()).top > y + 300); await page.waitForTimeout(550); w0 = await stray(); assert.deepEqual([w0.bad, Math.abs(w0.off - 13) <= 2], [[], true], JSON.stringify(w0)); }
+    await shot("08-epub-feuilles");
+    await page.keyboard.press("Home"); await page.evaluate(() => { document.querySelector(".book-scroll").scrollTop = 0; }); await page.waitForTimeout(300);
     const seen = new Set(); let empty = 0, jumps = 0, v = await view();
     const walk = async (d, max) => {
       for (let n = 0; n < max; n++) {
@@ -473,7 +487,13 @@ try {
     await page.locator(".md strong").waitFor();
     await page.locator(".panel .chips").getByRole("button", { name: "Vu" }).click();
     await page.getByRole("button", { name: "Favori", exact: true }).click();
-    await page.getByLabel("Étiquettes").fill("mer, avec Lina");
+    await page.locator(".panel .details").getByRole("button").click();
+    await page.getByLabel("Étiquettes").fill("mer, avec Lina"); await shot("14-fiche-details");
+    await page.locator(".panel .details").getByRole("button", { name: "Terminé" }).click(); await page.locator(".panel .details dd", { hasText: "avec Lina" }).waitFor();
+    // sans catalogue joignable, la bande-annonce ouvre une recherche YouTube
+    await app.evaluate(({ shell }) => { globalThis.vu = []; shell.openExternal = async (u) => { globalThis.vu.push(u); }; });
+    await page.getByRole("button", { name: "Bande-annonce" }).click();
+    assert.match(await until("bande-annonce", () => app.evaluate(() => globalThis.vu[0])), /^https:\/\/www\.youtube\.com\/results\?search_query=La%20Travers%C3%A9e.*bande-annonce$/);
     await page.getByRole("button", { name: "Fermer la fiche" }).click();
     const i = await until("enregistré", async () => { const x = await item("La Traversée"); return x.tags.length === 2 && x.favorite && x; });
     assert.deepEqual([i.rating, i.status, Boolean(i.finishedAt)], [9, "termine", true]);
@@ -523,9 +543,7 @@ try {
     await page.getByRole("button", { name: "Mois précédent" }).click(); await page.locator(".leaf").waitFor({ state: "detached" });
     await until("page tournée", async () => (await month()) !== now);
     await page.getByRole("button", { name: "Revenir à aujourd'hui" }).click(); await until("mois en cours", async () => (await month()) === now && !(await page.locator(".leaf").count()));
-    // l'onde est dessinée, et le curseur trouve la semaine
-    assert.ok(await page.locator(".wave").evaluate((c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0)));
-    await page.locator(".wave").hover(); await page.locator(".head p", { hasText: "La Traversée" }).waitFor();
+    assert.equal(await page.locator(".left canvas").count(), 0);
     await nav("Statistiques"); await until("bulles", async () => (await page.locator(".bubble").count()) >= 3); await page.waitForTimeout(700);
     const clash = await page.locator(".bubble").evaluateAll((l) => l.map((b) => b.getBoundingClientRect()).some((a, i, all) => all.slice(i + 1).some((b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2 - 1)));
     assert.equal(clash, false, "des bulles se chevauchent");

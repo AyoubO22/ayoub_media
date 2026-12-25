@@ -142,7 +142,9 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
       if (s) { go(s); return; }
     }
     // page sans texte lu, comme une couverture : la suite du livre
-    const from = Math.max(-1, ...shown().map((c) => c.sectionIndex));
+    const b = box.current!.getBoundingClientRect();
+    const seen = shown().filter((c) => { const f = (c.window.frameElement as HTMLElement).getBoundingClientRect(); return f.top < b.bottom - 40 && f.bottom > b.top + 40; });
+    const from = Math.max(-1, ...seen.map((c) => c.sectionIndex));
     const next = all.find((x) => x.section > from);
     if (next) go(next); else toast(data.complete ? "Ce passage n'est pas lu dans l'audio." : "Ce passage n'est pas encore analysé.", true);
   };

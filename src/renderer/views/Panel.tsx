@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { Check, Circle, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
+import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
+import { Cover, Dialog, Field, Stars, frDate, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
@@ -25,7 +25,6 @@ export function Panel() {
 
 function Sheet({ item }: { item: Item }) {
   const { open, play, run, toast } = useStore();
-  const info = kindInfo(item.kind);
   const [modal, setModal] = useState<"" | "infos" | "catalogue" | "url" | "supprimer">("");
   const set = (patch: Partial<Item>) => void run(api.update(item.id, patch));
   const file = nextFile(item);
@@ -55,22 +54,17 @@ function Sheet({ item }: { item: Item }) {
             {item.originalTitle && item.originalTitle !== item.title && <p className="orig">{item.originalTitle}</p>}
             <p>{[item.creator, item.year].filter(Boolean).join(", ")}</p>
             <Stars value={item.rating} onChange={(rating) => set({ rating })} size={28} />
+            <div className="acts">
             {file && <button className="primary big" onClick={() => play({ item: item.id, file: file.id })}><Play size={18} fill="currentColor" /> {file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? file.label : ""}</button>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
+            {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
+            </div>
           </div>
         </div>
 
         <div className="chips statut" role="group" aria-label="Statut">{STATUSES.map((s: Status) => <button key={s} aria-pressed={item.status === s} onClick={() => set({ status: s })}>{statusLabel(item.kind, s)}</button>)}</div>
 
-        <div className="fields">
-          <Field label="Commencé le" type="date" value={item.startedAt ?? ""} onSave={(v) => set({ startedAt: v || undefined })} />
-          <Field label="Fini le" type="date" value={item.finishedAt ?? ""} onSave={(v) => set({ finishedAt: v || undefined })} />
-          {info.unit && <Field label={item.kind === "jeu" ? "Heures jouées" : `${info.unit[0].toUpperCase()}${info.unit.slice(1)} ${item.kind === "manga" || item.kind === "livre" ? "lus" : "vus"}`.replace("Pages lus", "Pages lues")} type="number" value={item.progress === undefined ? "" : String(item.progress)} onSave={(v) => set({ progress: v ? Number(v) : undefined })} />}
-          {info.unit && item.kind !== "jeu" && <Field label="Sur" type="number" value={item.total === undefined ? "" : String(item.total)} onSave={(v) => set({ total: v ? Number(v) : undefined })} />}
-          {item.kind === "jeu" && <Field label="Plateforme" value={item.platform ?? ""} placeholder="Switch, PS5, PC…" onSave={(v) => set({ platform: v || undefined })} />}
-          <Field label="Nombre de fois" type="number" value={item.times === undefined ? "" : String(item.times)} onSave={(v) => set({ times: v ? Number(v) : undefined })} />
-          <Field label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, avec Lina…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} />
-        </div>
+        <Facts item={item} set={set} />
 
         {item.trophies && <section className="won">
           <h2>Trophées {item.trophies.platinum && <span className="platine"><Trophy size={13} /> Platine</span>}</h2>
@@ -104,6 +98,43 @@ function Sheet({ item }: { item: Item }) {
         </Dialog>
       )}
     </>
+  );
+}
+
+/** Dates, avancement, étiquettes : seulement ce qui est rempli ; le reste attend derrière un bouton. */
+function Facts({ item, set }: { item: Item; set(p: Partial<Item>): void }) {
+  const [edit, setEdit] = useState(false);
+  const unit = kindInfo(item.kind).unit;
+  const num = (v: string) => (v ? Number(v) : undefined);
+  const done = item.kind === "jeu" ? "Heures jouées" : unit ? `${unit[0].toUpperCase()}${unit.slice(1)} ${item.kind === "manga" ? "lus" : item.kind === "livre" ? "lues" : "vus"}` : "";
+  const rows: [string, string | false | undefined][] = [
+    ["Commencé", item.startedAt && frDate(item.startedAt)],
+    ["Fini", item.finishedAt && frDate(item.finishedAt)],
+    [done, Boolean(done && item.progress) && `${item.progress}${item.total && item.kind !== "jeu" ? ` sur ${item.total}` : ""}`],
+    ["Plateforme", item.kind === "jeu" && item.platform],
+    ["Nombre de fois", Boolean(item.times && item.times > 1) && String(item.times)],
+    ["Étiquettes", item.tags.join(", ")],
+  ];
+  const some = rows.filter(([, v]) => v);
+  if (!edit) return (
+    <section className="details">
+      {some.length > 0 && <dl>{some.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      <button className="link" onClick={() => setEdit(true)}>{some.length ? "Modifier" : "Ajouter une date, une étiquette…"}</button>
+    </section>
+  );
+  return (
+    <section className="details">
+      <dl>
+        <div><dt>Commencé le</dt><dd><Field label="Commencé le" type="date" value={item.startedAt ?? ""} onSave={(v) => set({ startedAt: v || undefined })} /></dd></div>
+        <div><dt>Fini le</dt><dd><Field label="Fini le" type="date" value={item.finishedAt ?? ""} onSave={(v) => set({ finishedAt: v || undefined })} /></dd></div>
+        {done && <div><dt>{done}</dt><dd><Field label={done} type="number" placeholder="0" value={String(item.progress ?? "")} onSave={(v) => set({ progress: num(v) })} />
+          {item.kind !== "jeu" && <>sur<Field label="Total" type="number" placeholder="?" value={String(item.total ?? "")} onSave={(v) => set({ total: num(v) })} /></>}</dd></div>}
+        {item.kind === "jeu" && <div><dt>Plateforme</dt><dd><Field grow label="Plateforme" value={item.platform ?? ""} placeholder="Switch, PS5, PC…" onSave={(v) => set({ platform: v || undefined })} /></dd></div>}
+        <div><dt>Nombre de fois</dt><dd><Field label="Nombre de fois" type="number" placeholder="1" value={String(item.times ?? "")} onSave={(v) => set({ times: num(v) })} /></dd></div>
+        <div><dt>Étiquettes</dt><dd><Field grow label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, à revoir…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} /></dd></div>
+      </dl>
+      <button className="link" onClick={() => setEdit(false)}>Terminé</button>
+    </section>
   );
 }
 

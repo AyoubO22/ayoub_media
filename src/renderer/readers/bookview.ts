@@ -4,41 +4,52 @@ import { EpubCFI, type Book } from "epubjs";
 export interface Shown { document: Document; window: Window; sectionIndex: number; cfiFromRange(r: Range): string }
 export type Target = string | number;
 export interface Place { cfi: string; section: number; end: boolean }
+/** Une feuille : tout le livre est posé sur la même grille, une feuille tous les `pitch` pixels. */
+export interface Sheet { width: number; height: number; gap: number; pitch: number; top: number; bottom: number }
 interface Section { index: number; href: string; cfiBase: string; render(load: unknown): Promise<string> }
-interface Slot { section: Section; host: HTMLElement; frame?: HTMLIFrameElement; shown?: Shown; ready?: Promise<void>; watch?: ResizeObserver; grown: number }
+interface Slot { section: Section; host: HTMLElement; frame?: HTMLIFrameElement; shown?: Shown; ready?: Promise<void>; watch?: ResizeObserver; pages: number }
 
 export class BookView {
   readonly root: HTMLElement;
   private slots: Slot[];
   private book: Book;
-  private dress: (d: Document) => void;
+  private dress: (d: Document, s: Sheet) => void;
+  private measure: (w: number, h: number) => Sheet;
+  sheet: Sheet;
   private on: { move(p: Place): void; key(k: string): void; touch(): void };
   private clicks: ((e: MouseEvent, c: Shown) => void)[] = [];
   private pin: { i: number; y: () => number; until: number } | null = null;
   private turn = 0;
   private timer = 0;
+  private later = 0;
   private frame = 0;
   private stop = new AbortController();
   private size: ResizeObserver;
 
-  constructor(book: Book, box: HTMLElement, dress: (d: Document) => void, on: BookView["on"]) {
-    this.book = book; this.dress = dress; this.on = on;
+  constructor(book: Book, box: HTMLElement, measure: BookView["measure"], dress: BookView["dress"], on: BookView["on"]) {
+    this.book = book; this.dress = dress; this.on = on; this.measure = measure;
+    this.sheet = measure(box.clientWidth, box.clientHeight);
     this.root = Object.assign(document.createElement("div"), { className: "book-scroll" });
     this.slots = (book.spine as unknown as { spineItems: Section[] }).spineItems.map((section) => {
       const host = Object.assign(document.createElement("div"), { className: "book-part" });
+      host.style.height = `${this.sheet.pitch}px`;
       this.root.append(host);
-      return { section, host, grown: 0 };
+      return { section, host, pages: 0 };
     });
     box.append(this.root);
     const o = { passive: true, signal: this.stop.signal };
     this.root.addEventListener("scroll", () => { this.moved(); if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; if (!this.stop.signal.aborted) this.fill(); }); }, o);
     for (const e of ["wheel", "pointerdown"]) this.root.addEventListener(e, () => this.touched(), o);
-    let wide = 0;
+    let was = "", at: string | undefined;
     this.size = new ResizeObserver(() => {
-      // une autre largeur refait toutes les lignes : on revient à celle qu'on lisait
-      const w = this.root.clientWidth;
-      if (wide && w && w !== wide && this.last && !this.pin) void this.show(this.last.cfi);
-      wide = w;
+      // une autre fenêtre refait toutes les feuilles : on revient à la ligne qu'on lisait
+      const now = `${this.root.clientWidth}x${this.root.clientHeight}`;
+      if (was && was !== now && this.root.clientHeight) {
+        at ??= this.last?.cfi;
+        clearTimeout(this.later);
+        this.later = window.setTimeout(() => { const to = at; at = undefined; this.restyle(); if (to) void this.show(to); }, 130);
+      }
+      was = now;
       this.fill();
     });
     this.size.observe(this.root);
@@ -46,7 +57,15 @@ export class BookView {
   private last: Place | null = null;
   getContents(): Shown[] { return this.slots.flatMap((s) => (s.shown ? [s.shown] : [])); }
   onClick(f: (e: MouseEvent, c: Shown) => void) { this.clicks.push(f); }
-  close() { this.stop.abort(); this.size.disconnect(); clearTimeout(this.timer); for (const s of this.slots) s.watch?.disconnect(); this.root.remove(); }
+  close() { this.stop.abort(); this.size.disconnect(); clearTimeout(this.timer); clearTimeout(this.later); for (const s of this.slots) s.watch?.disconnect(); this.root.remove(); }
+  /** Refait les feuilles après un changement de taille, de police ou de couleur. */
+  restyle() {
+    this.sheet = this.measure(this.root.clientWidth, this.root.clientHeight);
+    for (const s of this.slots) {
+      if (s.shown) { this.dress(s.shown.document, this.sheet); this.fit(s); }
+      else s.host.style.height = `${Math.max(1, s.pages) * this.sheet.pitch}px`;
+    }
+  }
   /** L'utilisateur reprend la main : ne plus ramener la page à la destination d'un saut. */
   touched() { this.pin = null; this.on.touch(); }
   scroll(d: number, smooth: boolean) { this.pin = null; this.root.scrollBy({ top: d, behavior: smooth ? "smooth" : "auto" }); }
@@ -66,7 +85,8 @@ export class BookView {
       const base = s.section.cfiBase;
       const shown: Shown = { document: d, window: w, sectionIndex: s.section.index, cfiFromRange: (r) => new EpubCFI(r, base).toString() };
       s.frame = f;
-      this.dress(d);
+      this.dress(d, this.sheet);
+      this.unroll(f, d);
       const o = { passive: true, signal: this.stop.signal };
       d.addEventListener("wheel", () => this.touched(), o);
       d.addEventListener("keydown", (e) => { if (["ArrowUp", "ArrowDown", " ", "PageUp", "PageDown", "Home", "End"].includes(e.key)) e.preventDefault(); if (!e.metaKey && !e.ctrlKey && !e.altKey) this.on.key(e.key); }, { signal: this.stop.signal });
@@ -84,16 +104,48 @@ export class BookView {
       s.watch.observe(d.body);
     })());
   }
+  /** Un bloc réglé sur la hauteur de la fenêtre grandirait sans fin avec son cadre : il reprend la taille de son contenu. */
+  private unroll(f: HTMLIFrameElement, d: Document) {
+    const at = (h: number) => { f.style.height = `${h}px`; return d.body.getBoundingClientRect().height; };
+    const { pitch } = this.sheet;
+    if (at(pitch * 9) !== at(pitch)) {
+      const all = [...d.body.querySelectorAll<HTMLElement>("*")].filter((e) => e.offsetHeight), low = all.map((e) => e.offsetHeight);
+      at(pitch * 9);
+      const tall = all.filter((e, k) => e.offsetHeight - low[k] > 1);
+      for (const e of tall) { e.style.setProperty("height", "auto", "important"); e.style.setProperty("min-height", "0", "important"); }
+    }
+    f.style.height = "";
+  }
+  /** Donne au chapitre un nombre entier de feuilles, et les dessine sous le texte. */
   private fit(s: Slot) {
     const d = s.shown?.document;
     if (!d?.body) return;
-    const h = Math.ceil(Math.max(d.body.getBoundingClientRect().height, 1)), old = s.host.offsetHeight;
-    if (Math.abs(h - old) < 1 && s.host.style.height) return;
-    // une image réglée sur la hauteur de la fenêtre grandirait sans fin avec son cadre
-    if (s.host.style.height && h > old && ++s.grown > 40) return;
-    s.host.style.height = `${h}px`;
+    const { pitch, height, width, gap } = this.sheet;
+    const n = Math.max(1, Math.ceil((d.body.getBoundingClientRect().bottom - gap / 2 - 2) / pitch));
+    const key = [n, pitch, height, width].join();
+    if (s.host.dataset.key === key) return;
+    s.host.dataset.key = key;
+    s.pages = n;
+    s.host.style.height = `${n * pitch}px`;
+    s.host.querySelectorAll(".book-sheet").forEach((x) => x.remove());
+    s.host.prepend(...Array.from({ length: n }, (_, k) => {
+      const e = Object.assign(document.createElement("div"), { className: "book-sheet", textContent: n > 1 ? `${k + 1} / ${n}` : "" });
+      Object.assign(e.style, { top: `${k * pitch + gap / 2}px`, height: `${height}px`, width: `${width}px` });
+      return e;
+    }));
     this.hold();
     this.moved();
+  }
+  /** Une première ligne de feuille se montre avec toute sa feuille. */
+  private snap(y: number) {
+    const { pitch, gap, top } = this.sheet, into = ((y % pitch) + pitch) % pitch;
+    return Math.max(0, into < gap / 2 + top + 34 ? y - into : y);
+  }
+  /** Feuille suivante ou précédente à partir de `from` ; sur un écran trop bas, un écran de texte. */
+  next(from: number, d: number) {
+    const { pitch } = this.sheet, h = this.root.clientHeight;
+    if (pitch > h * 1.1) return from + d * h * 0.86;
+    return (d > 0 ? Math.floor((from + 12) / pitch) + 1 : Math.ceil((from - 12) / pitch) - 1) * pitch;
   }
   private hold() {
     if (!this.pin) return;
@@ -108,7 +160,7 @@ export class BookView {
     for (const s of this.slots) {
       const a = s.host.offsetTop, b = a + s.host.offsetHeight;
       if (b > top - h * 3 && a < top + h * 6) void this.load(s);
-      else if (s.shown && open > 14 && (b < top - h * 12 || a > top + h * 12)) { s.watch?.disconnect(); s.frame?.remove(); s.frame = s.shown = s.watch = s.ready = undefined; s.grown = 0; }
+      else if (s.shown && open > 14 && (b < top - h * 12 || a > top + h * 12)) { s.watch?.disconnect(); s.frame?.remove(); s.frame = s.shown = s.watch = s.ready = undefined; }
     }
   }
   private moved() {
@@ -128,7 +180,7 @@ export class BookView {
     if (!s?.shown) return null;
     const d = s.shown.document as Document & { caretPositionFromPoint(x: number, y: number): { offsetNode: Node; offset: number } | null };
     let cfi = "";
-    for (let y = Math.max(2, top - s.host.offsetTop + 6), n = 0; n < 12 && !cfi; n++, y += 14) {
+    for (let y = Math.max(2, top - s.host.offsetTop + 6), n = 0; n < 22 && !cfi; n++, y += 14) {
       const c = d.caretPositionFromPoint(d.documentElement.clientWidth / 2, y);
       if (!c || c.offsetNode.nodeType !== Node.TEXT_NODE || !c.offsetNode.textContent?.trim()) continue;
       const r = d.createRange();
@@ -154,10 +206,10 @@ export class BookView {
       const d = s.shown?.document;
       if (!d) return 0;
       try {
-        if (spot) return Math.max(0, topOf(new EpubCFI(target as string).toRange(d) as Range) - 6);
+        if (spot) return this.snap(topOf(new EpubCFI(target as string).toRange(d) as Range) - 6);
         const id = typeof target === "string" ? target.split("#")[1] : "";
         const el = id && d.getElementById(decodeURIComponent(id));
-        return el ? Math.max(0, el.getBoundingClientRect().top - 10) : 0;
+        return el ? this.snap(el.getBoundingClientRect().top - 10) : 0;
       } catch { return 0; }
     };
     this.pin = { i, y, until: Date.now() + 1500 };

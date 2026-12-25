@@ -3,7 +3,7 @@ import ePub, { EpubCFI, type Book, type NavItem } from "epubjs";
 import { Search } from "lucide-react";
 import { fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { BookView, type Place, type Shown, type Target } from "./bookview.ts";
+import { BookView, type Place, type Sheet, type Shown, type Target } from "./bookview.ts";
 import { useReadAlong } from "./ReadAlong.tsx";
 import { Bar, Choice, LookIcon, Pop, Rail, Scrub, Slide, Tints, useTint, type Mark } from "./chrome.tsx";
 import { closeOr, toggleFull, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
@@ -92,23 +92,32 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
     save.current({ value: Math.round(p * 10) / 10, total: 100, loc: at.cfi, done: at.end });
   };
 
-  const css = `html, body { background: ${paper.paper} !important; color: ${paper.ink} !important; font-size: ${size}px !important; }
-html, body { height: auto !important; min-height: 0 !important; max-height: none !important; overflow: hidden !important; columns: auto !important; }
+  // une feuille tient à l'écran, sans devenir plus haute qu'une vraie page
+  const measure = (w: number, h: number): Sheet => {
+    const gap = 26, wide = Math.min(WIDTH[width] + 128, Math.max(300, w - 72)), height = Math.round(Math.max(440, Math.min(h - gap, wide * 1.45)));
+    return { width: wide, height, gap, pitch: height + gap, top: 50, bottom: 60 };
+  };
+  const css = (s: Sheet) => { const text = s.height - s.top - s.bottom; return `:root { color-scheme: light !important; }
+html, body { background: transparent !important; color: ${paper.ink} !important; font-size: ${size}px !important; }
+html, body { height: auto !important; min-height: 0 !important; max-height: none !important; overflow: hidden !important; }
 ::highlight(voix) { background-color: rgb(255 184 64 / .42); }
-body { margin: 0 !important; display: flow-root !important; position: static !important; width: auto !important; padding: 26px max(34px, calc((100% - ${WIDTH[width]}px) / 2)) !important; box-sizing: border-box !important; -webkit-font-smoothing: antialiased; ${FONTS[font] ? `font-family: ${FONTS[font]} !important;` : ""} }
+body { display: block !important; position: static !important; float: none !important; box-sizing: border-box !important; width: ${s.width}px !important; max-width: none !important; margin: 0 auto !important; padding: ${s.gap / 2 + s.top}px ${s.width > 500 ? 64 : 30}px 0 !important;
+  columns: 1 auto !important; column-height: ${text}px !important; column-wrap: wrap !important; column-fill: auto !important; row-gap: ${s.pitch - text}px !important; -webkit-font-smoothing: antialiased; ${FONTS[font] ? `font-family: ${FONTS[font]} !important;` : ""} }
 p, span, div, li, h1, h2, h3, h4, h5, h6, blockquote, td, a, em, strong, i, b { color: inherit !important; background-color: transparent !important; ${FONTS[font] ? "font-family: inherit !important;" : ""} }
-p, li, blockquote { line-height: ${LINE[line]} !important; }
+p, li, blockquote { line-height: ${LINE[line]} !important; orphans: 2; widows: 2; } h1, h2, h3, h4 { break-after: avoid; } img, svg, figure, tr { break-inside: avoid; }
 ${para === "livre" ? "" : `p { margin-top: 0 !important; margin-bottom: ${para === "espaces" ? ".95em" : "0"} !important; text-indent: ${para === "espaces" ? "0" : "1.6em"} !important; }`}
-img, svg { max-width: 100% !important; max-height: ${Math.round(innerHeight * 0.86)}px !important; height: auto; }`;
+img, svg { max-width: 100% !important; max-height: ${text - 8}px !important; height: auto; object-fit: contain; }`; };
   const look = useRef(css);
   look.current = css;
-  const dress = (d: Document) => { let s = d.getElementById("am-style"); if (!s) { s = d.createElement("style"); s.id = "am-style"; d.head.append(s); } s.textContent = look.current; };
+  const sizes = useRef(measure);
+  sizes.current = measure;
+  const dress = (d: Document, sheet: Sheet) => { let s = d.getElementById("am-style"); if (!s) { s = d.createElement("style"); s.id = "am-style"; d.head.append(s); } s.textContent = look.current(sheet); };
 
   const live = useRef(report);
   live.current = report;
   useEffect(() => {
     if (!ready || !book.current) return;
-    const v = new BookView(book.current, box.current!, dress, { move: (p) => live.current(p), touch: () => moved.current(), key: (key) => window.dispatchEvent(new KeyboardEvent("keydown", { key })) });
+    const v = new BookView(book.current, box.current!, (w, h) => sizes.current(w, h), dress, { move: (p) => live.current(p), touch: () => moved.current(), key: (key) => window.dispatchEvent(new KeyboardEvent("keydown", { key })) });
     rend.current = v;
     along.attach(v);
     void v.show(cfi.current);
@@ -120,7 +129,7 @@ img, svg { max-width: 100% !important; max-height: ${Math.round(innerHeight * 0.
   const apply = (keep: boolean) => {
     const s = still.current;
     s.at ??= cfi.current;
-    for (const c of rend.current?.getContents() ?? []) dress(c.document);
+    rend.current?.restyle();
     clearTimeout(s.timer);
     s.timer = window.setTimeout(() => { const at = s.at; s.at = undefined; if (keep && at) void jump(at); }, 220);
   };
@@ -135,7 +144,7 @@ img, svg { max-width: 100% !important; max-height: ${Math.round(innerHeight * 0.
     v.touched();
     // deux appuis rapprochés font deux pages, même si la première glisse encore
     const from = performance.now() - aim.current.at < 450 && Math.abs(aim.current.top - s.scrollTop) < s.clientHeight * 1.8 ? aim.current.top : s.scrollTop;
-    aim.current = { top: from + d * s.clientHeight * 0.86, at: performance.now() };
+    aim.current = { top: v.next(from, d), at: performance.now() };
     s.scrollTo({ top: aim.current.top, behavior: calm() ? "auto" : "smooth" });
   };
   const nudge = (d: number) => { rend.current?.touched(); rend.current?.scroll(d * 90, false); };
@@ -172,7 +181,7 @@ img, svg { max-width: 100% !important; max-height: ${Math.round(innerHeight * 0.
   useKeys({ ArrowLeft: () => page(-1), ArrowRight: () => page(1), ArrowUp: () => nudge(-1), ArrowDown: () => nudge(1), " ": () => page(1), PageDown: () => page(1), PageUp: () => page(-1), "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), "/": () => setOpen("find"), f: toggleFull, n: () => onNext?.(), Escape: () => (open ? setOpen("") : closeOr(onClose)()) });
   const pop = (k: "look" | "find") => ({ open: open === k, setOpen: (v: boolean) => setOpen(v ? k : "") });
   return (
-    <div className="rd epub" style={paper.style}>
+    <div className={`rd epub ${paper.real}`} style={paper.style}>
       <Bar item={item} sub={toc[now]?.label} place={`${Math.round(pct)} %`} toc={open === "toc"} onToc={toc.length ? () => setOpen(open === "toc" ? "" : "toc") : undefined} onClose={onClose}>
         {along.ui}
         <Pop label="Chercher" icon={<Search size={17} />} {...pop("find")}>

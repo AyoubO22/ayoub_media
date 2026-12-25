@@ -125,9 +125,9 @@ export function useDraft(value: string, save: (v: string) => void): [string, (v:
   }, []);
   return [text, (v) => { st.current.dirty = true; st.current.text = v; setText(v); clearTimeout(st.current.timer); st.current.timer = window.setTimeout(flush, 900); }, flush];
 }
-export function Field({ label, value, onSave, type = "text", placeholder }: { label: string; value: string; onSave(v: string): void; type?: string; placeholder?: string }) {
+export function Field({ label, value, onSave, type = "text", placeholder, grow }: { label: string; value: string; onSave(v: string): void; type?: string; placeholder?: string; grow?: boolean }) {
   const [text, set, flush] = useDraft(value, onSave);
-  return <label className="field"><span>{label}</span><input type={type} value={text} placeholder={placeholder} min={type === "number" ? 0 : undefined} onChange={(e) => set(e.target.value)} onBlur={flush} /></label>;
+  return <label className={grow ? "field grow" : "field"}><span>{label}</span><input type={type} className={text ? undefined : "empty"} value={text} placeholder={placeholder} min={type === "number" ? 0 : undefined} onChange={(e) => set(e.target.value)} onBlur={flush} /></label>;
 }
 export const span = (s: number) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 export const frDate = (d: string) => new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString("fr", { day: "numeric", month: "long", year: "numeric" });

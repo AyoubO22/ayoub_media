@@ -32,6 +32,18 @@ async function tmdbDetails(r: CatalogResult, key: string): Promise<CatalogResult
 
 export const tmdbImdb = async (id: string, key: string): Promise<string | undefined> => (await getJson(...tmdbUrl(`tv/${id}/external_ids`, key))).imdb_id || undefined;
 
+/** L'identifiant YouTube de la bande-annonce : en français si elle existe, officielle de préférence. */
+export async function tmdbTrailer(kind: "movie" | "tv", id: string, key: string): Promise<string | undefined> {
+  const d = await getJson(...tmdbUrl(`${kind}/${id}/videos`, key, { include_video_language: "fr,en,null" }));
+  const rank = (v: any) => (v.type === "Trailer" ? 4 : 0) + (v.iso_639_1 === "fr" ? 2 : 0) + (v.official ? 1 : 0);
+  return (d.results ?? []).filter((v: any) => v.site === "YouTube" && /^(Trailer|Teaser)$/.test(v.type)).sort((a: any, b: any) => rank(b) - rank(a))[0]?.key;
+}
+export async function anilistTrailer(id: string): Promise<string | undefined> {
+  const d = await getJson("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: "query($i:Int){Media(id:$i){trailer{id site}}}", variables: { i: Number(id) } }) });
+  const t = d.data?.Media?.trailer;
+  return t?.site === "youtube" ? t.id : undefined;
+}
+
 // ---------- sans clé ----------
 async function tvmaze(q: string): Promise<CatalogResult[]> {
   const data = await getJson<any[]>(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);

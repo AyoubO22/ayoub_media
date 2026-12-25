@@ -3,7 +3,7 @@ import { STEAM_SIGN_IN } from "../src/main/importers.ts";
 import os from "node:os";
 import path from "node:path";
 import { download, findUpdate } from "../src/main/update.ts";
-import { bestMatch, details, search } from "../src/main/catalogs.ts";
+import { bestMatch, details, search, anilistTrailer } from "../src/main/catalogs.ts";
 import { getImage } from "../src/main/http.ts";
 import { imageExt } from "../src/main/library.ts";
 import { anilistSchedules, tvmazeSchedule } from "../src/main/releases.ts";
@@ -42,6 +42,11 @@ if (process.env.GH_CLE) try {
   await download(o, process.env.GH_CLE, path.join(os.tmpdir(), "version.zip"), () => {});
   console.log(`ok  mise à jour : ${o.version}, ${Math.round(o.size / 1e6)} Mo, empreinte juste`);
 } catch (e) { process.exitCode = 1; console.log(`KO  mise à jour : ${(e as Error).message}`); }
+
+// une vraie bande-annonce d'anime
+const clip = await anilistTrailer("16498").catch((e) => { console.log((e as Error).message); return undefined; });
+if (!clip) process.exitCode = 1;
+console.log(`${clip ? "ok" : "KO"}  bande-annonce : ${clip}`);
 
 // la page de connexion doit accepter notre adresse de retour
 const steam = await fetch(STEAM_SIGN_IN).catch((e) => ({ status: (e as Error).message, text: async () => "" }));

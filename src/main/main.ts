@@ -10,6 +10,7 @@ import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
+import { trailerOf } from "./trailer.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
@@ -385,6 +386,7 @@ const api = {
     if (err) throw new Error(err);
   },
   async reveal(id: string, fileId: string) { shell.showItemInFolder(await filePath(id, fileId)); },
+  async openTrailer(id: string) { await shell.openExternal(await trailerOf(lib.get(id), settings)); },
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
 
