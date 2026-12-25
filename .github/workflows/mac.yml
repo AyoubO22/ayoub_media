@@ -1,0 +1,68 @@
+name: App Mac
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read # vérifier les mises à jour automatiques
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dmg:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      # ffmpeg et Electron pour la puce visée, pas celle de la machine qui construit
+      npm_config_arch: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+        if: matrix.arch == 'arm64'
+      - name: Vrais catalogues
+        if: matrix.arch == 'arm64'
+        continue-on-error: true # une panne d'un site ne doit pas empêcher de fabriquer l'app
+        run: node test/live.ts
+        env: { GH_CLE: "${{ github.token }}" }
+      - run: npm run dist -- --${{ matrix.arch }} -c.extraMetadata.version=1.0.${{ github.run_number }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # signature locale (« ad hoc »), sans certificat : sans elle macOS dit l'app endommagée
+          CSC_FOR_PULL_REQUEST: "true"
+      - name: Signature et puce visée
+        run: |
+          APP="$(echo release/mac*/"Ayoub Media.app")"
+          codesign --verify --deep --strict "$APP"
+          file "$APP/Contents/MacOS/Ayoub Media" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" "$APP/Contents/Resources/app.asar.unpacked/out/native/whisper.node" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 3
+      - name: Essai de l'app fabriquée
+        if: matrix.arch == 'arm64'
+        run: |
+          npm install --no-save playwright
+          mkdir -p shots
+          export APP_BIN="$PWD/release/mac-arm64/Ayoub Media.app/Contents/MacOS/Ayoub Media" SHOTS="$PWD/shots"
+          RATE=""
+          # l'analyse vocale est longue : elle tourne pendant les autres essais
+          PART=voix node test/e2e.mjs > voix.log 2>&1 & VOIX=$!
+          for p in video lecteurs reste; do echo "---- $p"; PART=$p node test/e2e.mjs || RATE="$RATE $p"; done # un échec n'arrête pas les autres
+          wait $VOIX || RATE="$RATE voix"
+          echo "---- voix"; cat voix.log
+          node test/maj.mjs || RATE="$RATE maj"
+          test -z "$RATE" || { echo "Échecs :$RATE"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.arch == 'arm64'
+        with: { name: captures, path: shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ayoub-Media-${{ matrix.arch == 'arm64' && 'puce-Apple' || 'Intel' }}
+          path: release/*.dmg
+          if-no-files-found: error

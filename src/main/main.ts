@@ -1,0 +1,668 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell } from "electron";
+import { createReadStream, existsSync } from "node:fs";
+import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { Readable } from "node:stream";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings } from "../shared/types.ts";
+import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
+import { Library, today } from "./library.ts";
+import { groupFiles, walk } from "./scan.ts";
+import { bestMatch, details, fromMal, search } from "./catalogs.ts";
+import { trailerOf } from "./trailer.ts";
+import { whereToWatch } from "./watch.ts";
+import { getImage, setFetch } from "./http.ts";
+import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
+import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
+import { Sync } from "./sync.ts";
+import { Updater } from "./update.ts";
+import { Psn, SCHEME, statusOf, titleKey, type PsnGame } from "./psn.ts";
+import { askSignIn } from "./signin.ts";
+import { Releases } from "./releases.ts";
+import { tvdbCheck } from "./tvdb.ts";
+import { rankOf } from "../shared/episodes.ts";
+import type { BookText } from "../shared/sync.ts";
+import * as ff from "./ffmpeg.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ui = path.join(here, "../renderer");
+if (process.env.AYOUB_MEDIA_DATA) app.setPath("userData", process.env.AYOUB_MEDIA_DATA);
+if (!app.requestSingleInstanceLock()) app.quit();
+
+try {
+  const p = createRequire(import.meta.url)("ffmpeg-static") as string;
+  // un exécutable ne peut pas tourner depuis l'archive de l'app
+  ff.setFfmpeg(p.replace("app.asar", "app.asar.unpacked"));
+} catch { /* ffmpeg du système */ }
+
+app.commandLine.appendSwitch("disable-component-update"); // aucune connexion que l'app n'a pas demandée
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, { scheme: "epub", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+// ---------- réglages ----------
+const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
+const cacheDir = () => path.join(app.getPath("userData"), "cache");
+let settings: Settings;
+/** Les matières du système (barre latérale, menus) suivent le thème choisi dans l'app. */
+const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
+async function loadSettings() {
+  const base: Settings = {
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", platforms: [], country: "", updateKey: "",
+  };
+  let saved = {};
+  try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
+    // réglages abîmés : on les met de côté au lieu de les perdre
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") await rename(settingsFile(), `${settingsFile()}.abime`).catch(() => {});
+  }
+  settings = { ...base, ...saved };
+  dress();
+}
+async function saveSettings(patch: Partial<Settings>) {
+  settings = { ...settings, ...patch };
+  dress();
+  await mkdir(path.dirname(settingsFile()), { recursive: true });
+  await writeFile(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
+  await rename(`${settingsFile()}.tmp`, settingsFile());
+  return settings;
+}
+
+// ---------- état ----------
+let lib: Library;
+let win: BrowserWindow | null = null;
+const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
+let libraryError = "";
+async function openLibrary() {
+  libraryError = "";
+  lib = new Library(settings.libraryDir);
+  lib.onChange = (c) => send("items", c);
+  // ne pas recréer une bibliothèque vide à la place d'un disque débranché
+  const volume = settings.libraryDir.match(/^\/Volumes\/[^/]+/)?.[0];
+  if (volume && !existsSync(volume)) { libraryError = `Le disque de ta bibliothèque n'est pas branché (${settings.libraryDir}).`; return; }
+  try { await lib.load(); } catch (e) { libraryError = `Bibliothèque inaccessible : ${(e as Error).message}`; }
+}
+
+async function filePath(itemId: string, fileId: string): Promise<string> {
+  // « fichier~n » : n-ième audio rangé dans un EPUB déjà synchronisé
+  const [book, n] = fileId.split("~");
+  if (n !== undefined) {
+    const epub = await filePath(itemId, book);
+    const name = (await epubOverlay(epub))?.audio[Number(n)];
+    if (!name) throw new Error("Cet EPUB ne contient pas cet audio.");
+    return epubAudio(epub, name, cacheDir());
+  }
+  const f = lib.get(itemId).files.find((x) => x.id === fileId);
+  if (!f) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
+  if (!existsSync(f.path)) {
+    const vol = f.path.match(/^\/Volumes\/([^/]+)/)?.[1];
+    throw new Error(vol && !existsSync(`/Volumes/${vol}`) ? `Branche le disque « ${vol} » pour ouvrir ce fichier.` : `Fichier introuvable : ${f.path}`);
+  }
+  return f.path;
+}
+
+const updater = new Updater({
+  dir: path.join(app.getPath("userData"), "maj"), version: app.getVersion(), exe: app.getPath("exe"), packaged: app.isPackaged,
+  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ, homes: process.env.AYOUB_MEDIA_APPS?.split(":"),
+});
+let reopen = false;
+app.on("will-quit", () => updater.install(reopen));
+
+const releases = new Releases({
+  file: path.join(app.getPath("userData"), "episodes.json"), items: () => lib.items.values(), settings: () => settings, send: (s) => send("episodes", s),
+  notify(title, body, item) {
+    send("news", { title, body, item });
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body });
+    n.on("click", () => { if (win?.isMinimized()) win.restore(); win?.show(); if (item) send("open", item); });
+    n.show();
+  },
+});
+/** Rang de l'épisode d'un fichier, et s'il en reste après lui (sorti ou à venir). */
+function reach(id: string, fileId: string) {
+  const item = lib.get(id), s = releases.of(item), f = item.files.find((x) => x.id === fileId);
+  if (!s || !f) return undefined;
+  const rank = rankOf(s, f.season, f.episode);
+  return { rank, more: Math.max(rank, item.progress ?? 0) < s.eps.length || !s.ended };
+}
+const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
+
+function fromCatalog(r: CatalogResult): Partial<Item> {
+  const { catalog, id, image: _image, images: _images, ...rest } = r;
+  return { ...Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "url")), genres: r.genres ?? [], source: { catalog, id, url: r.url } };
+}
+async function tryCover(id: string, ...urls: (string | undefined)[]) {
+  for (const url of urls) {
+    if (!url) continue;
+    try { await lib.setCover(id, await getImage(url)); return; } catch (e) { console.error("[pochette]", (e as Error).message); }
+  }
+}
+/** Pochette tirée du fichier lui-même. */
+async function coverFromFile(id: string) {
+  const item = lib.get(id);
+  const f = item.files[0];
+  if (item.cover || !f || !existsSync(f.path)) return;
+  try {
+    const kind = readerFor(f.path);
+    const data = kind === "comic" ? await (await comic(f.path, cacheDir())).read(0) : kind === "epub" ? (await epubInfo(f.path)).cover : kind === "video" || kind === "audio" ? await ff.thumbnail(f.path)
+      // macOS sait dessiner la première page d'un PDF
+      : kind === "pdf" && process.platform === "darwin" ? (await nativeImage.createThumbnailFromPath(f.path, { width: 600, height: 900 })).toJPEG(88) : null;
+    if (data?.length) await lib.setCover(id, data);
+  } catch (e) { console.error("[pochette]", (e as Error).message); }
+}
+
+// Compléter les fiches en arrière-plan, une à la fois pour respecter les catalogues.
+const queue: { id: string; image?: string; spare?: string }[] = [];
+let working = false;
+let total = 0;
+async function enrich(jobs: typeof queue) {
+  queue.push(...jobs);
+  total += jobs.length;
+  if (working) return;
+  working = true;
+  while (queue.length) {
+    const job = queue.shift()!;
+    const item = lib.items.get(job.id);
+    if (!item) continue;
+    win?.setProgressBar((total - queue.length - 1) / total);
+    send("enrich", { done: total - queue.length - 1, total, title: item.title });
+    try {
+      if (job.image) await tryCover(item.id, job.image);
+      if (item.source?.catalog === "myanimelist" && !item.cover) {
+        const r = (await fromMal([item.source.id], item.kind === "manga" ? "MANGA" : "ANIME")).get(item.source.id);
+        if (r) { await lib.update(item.id, { ...fromCatalog(r), title: r.title, total: item.total ?? r.total }); await tryCover(item.id, r.image); }
+        await new Promise((r) => setTimeout(r, 2100));
+      } else if (item.source && !item.cover) {
+        // fiche déjà identifiée, mais sa pochette n'était pas arrivée
+        const same = (await search(item.kind, item.title, settings)).find((r) => r.catalog === item.source!.catalog && r.id === item.source!.id);
+        if (same) await tryCover(item.id, same.image, ...(same.images ?? []));
+        await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
+      }
+      if (!item.source) {
+        const found = await search(item.kind, [item.title, item.kind === "livre" ? item.creator : ""].filter(Boolean).join(" "), settings);
+        const hit = bestMatch(found, item.title, item.year);
+        if (hit) {
+          const full = await details(hit, settings);
+          const now = lib.items.get(item.id);
+          if (now) {
+            // ce que l'utilisateur ou son export a déjà rempli reste prioritaire
+            if (now.psnId && !now.steamId) delete full.steamId; // joué sur console : pas de bouton Steam
+            const own = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
+            await lib.update(item.id, { ...fromCatalog(full), ...own });
+            if (!now.cover) await tryCover(item.id, full.image, ...(full.images ?? []));
+          }
+        }
+        await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
+      }
+    } catch (e) { console.error("[catalogue]", (e as Error).message); }
+    if (job.spare && lib.items.has(item.id) && !lib.get(item.id).cover) await tryCover(item.id, job.spare);
+    if (lib.items.has(item.id)) await coverFromFile(item.id);
+  }
+  working = false;
+  total = 0;
+  win?.setProgressBar(-1);
+  send("enrich", null);
+}
+
+const rootsOnline = (): Root[] => settings.roots.map((r) => ({ ...r, online: existsSync(r.path) }));
+async function pick(options: Electron.OpenDialogOptions) {
+  const r = await dialog.showOpenDialog(win!, options);
+  return r.canceled ? [] : r.filePaths;
+}
+
+async function readExport(p: string, fallback: Kind) {
+  const { source, entries } = await readImport(path.basename(p), await readFile(p), fallback);
+  return { source, ...(await importEntries(entries)) };
+}
+/** Remplace les fiches MyAnimeList par les vraies fiches du catalogue ; sans réseau, elles restent comme dans le fichier. */
+async function exact(entries: Entry[]): Promise<Entry[]> {
+  const found = new Map<string, CatalogResult>();
+  for (const kind of ["anime", "manga"] as const) {
+    const ids = entries.filter((e) => e.kind === kind && e.source?.catalog === "myanimelist").map((e) => e.source!.id);
+    if (ids.length) try { for (const [id, r] of await fromMal(ids, kind === "anime" ? "ANIME" : "MANGA")) found.set(`${kind}${id}`, r); } catch (e) { console.error("[import]", (e as Error).message); }
+  }
+  return entries.map((e) => {
+    const r = e.source?.catalog === "myanimelist" && found.get(e.kind + e.source.id);
+    return r ? { ...e, ...fromCatalog(r), title: r.title, total: e.total ?? r.total, image: r.image } : e;
+  });
+}
+async function importEntries(list: Entry[]) {
+  const entries = await exact(list);
+  const have = new Map<string, Item[]>();
+  for (const i of lib.items.values()) for (const t of new Set([i.title, i.originalTitle ?? i.title])) {
+    const k = `${i.kind}|${norm(t)}`;
+    have.set(k, [...(have.get(k) ?? []), i]);
+  }
+  let added = 0, updated = 0, skipped = 0;
+  const jobs: typeof queue = [];
+  for (const { image, my, ...e } of entries) {
+    const key = `${e.kind}|${norm(e.title)}`;
+    const same = e.source && [...lib.items.values()].find((i) => i.kind === e.kind && i.source?.catalog === e.source!.catalog && i.source.id === e.source!.id);
+    const twin = same || (have.get(key) ?? []).find((i) => (e.steamId && i.steamId === e.steamId) || !e.year || !i.year || Math.abs(+e.year - +i.year) <= 1);
+    if (twin) {
+      // relancer un import Steam met à jour le temps de jeu, sans toucher au reste
+      if (e.steamId && (e.progress ?? 0) > (twin.progress ?? 0)) { await lib.update(twin.id, { progress: e.progress, steamId: e.steamId }); updated++; }
+      // MyAnimeList est en avance sur l'app : on rattrape, sans jamais reculer
+      else if (my && (e.progress ?? 0) > (twin.progress ?? 0) && twin.status !== "termine") { await lib.update(twin.id, { progress: e.progress, status: e.status, rating: twin.rating ?? e.rating }); updated++; } else skipped++;
+      continue;
+    }
+    const item = await lib.create(e);
+    have.set(key, [...(have.get(key) ?? []), item]);
+    jobs.push({ id: item.id, image });
+    added++;
+  }
+  void enrich(jobs);
+  return { added, updated, skipped };
+}
+
+// ---------- PlayStation ----------
+const psn = new Psn(path.join(app.getPath("userData"), "playstation.json"), (s) => send("psn", s), process.env.AYOUB_MEDIA_PSN);
+async function storePsn(games: PsnGame[], known: Set<string>) {
+  const mine = [...lib.items.values()].filter((i) => i.kind === "jeu");
+  const byPsn = new Map(mine.filter((i) => i.psnId).map((i) => [i.psnId!, i.id])), byTitle = new Map<string, string>();
+  for (const i of mine) for (const t of [i.title, i.originalTitle]) if (t) byTitle.set(titleKey(t), i.id);
+  let added = 0, updated = 0;
+  const jobs: typeof queue = [];
+  for (const g of games) {
+    const status = statusOf(g, Date.now()), hours = g.minutes ? Math.round(g.minutes / 6) / 10 : undefined;
+    // la date du dernier trophée est la meilleure idée qu'on ait de la fin
+    const finishedAt = status === "termine" ? g.trophyDate?.slice(0, 10) : undefined;
+    const id = byPsn.get(g.psnId) ?? byTitle.get(titleKey(g.title)), old = id ? lib.items.get(id) : undefined;
+    if (!old) {
+      if (known.has(g.psnId)) continue; // supprimée par l'utilisateur : elle ne revient pas
+      const item = await lib.create({ kind: "jeu", title: g.title, status, finishedAt, progress: hours, platform: g.platform, psnId: g.psnId, trophies: g.trophies });
+      byPsn.set(g.psnId, item.id); byTitle.set(titleKey(g.title), item.id);
+      jobs.push({ id: item.id, spare: g.image });
+      added++;
+      continue;
+    }
+    const patch: Partial<Item> = {};
+    if (!old.psnId) patch.psnId = g.psnId;
+    if (!old.platform && g.platform) patch.platform = g.platform;
+    if ((hours ?? 0) > (old.progress ?? 0)) patch.progress = hours;
+    if (g.trophies && JSON.stringify(g.trophies) !== JSON.stringify(old.trophies)) patch.trophies = g.trophies;
+    // le statut choisi à la main reste, sauf si le jeu vient d'être fini ou relié
+    const won = (g.trophies?.platinum && !old.trophies?.platinum) || (g.trophies?.story && !old.trophies?.story);
+    if (old.status !== "termine" && (won || (!old.psnId && old.status === "envie" && status !== "envie"))) { patch.status = status; if (!old.finishedAt && finishedAt) patch.finishedAt = finishedAt; }
+    if (Object.keys(patch).length) { await lib.update(old.id, patch); updated++; }
+  }
+  void enrich(jobs);
+  return { added, updated };
+}
+
+// ---------- ce que l'interface peut demander ----------
+const api = {
+  init: () => ({ episodes: releases.all, items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
+  async setSettings(patch: Partial<Settings>) {
+    const r = await saveSettings(patch);
+    if (patch.tvdbKey || patch.tvdbPin) void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
+    return r;
+  },
+  async tvdbCheck() { await tvdbCheck(settings); return true; },
+  search: (kind: Kind, q: string) => search(kind, q, settings),
+  async addFromCatalog(kind: Kind, r: CatalogResult, status: Item["status"]) {
+    const full = await details(r, settings);
+    const item = await lib.create({ ...fromCatalog(full), kind, title: full.title, status, startedAt: status === "encours" ? today() : undefined });
+    void tryCover(item.id, full.image, ...(full.images ?? []));
+    return item;
+  },
+  async applyCatalog(id: string, r: CatalogResult) {
+    const full = await details(r, settings);
+    const item = await lib.update(id, fromCatalog(full));
+    await tryCover(id, full.image, ...(full.images ?? []));
+    return lib.get(item.id);
+  },
+  create: (data: Partial<Item> & { kind: Kind; title: string }) => lib.create(data),
+  update: (id: string, patch: Partial<Item>) => lib.update(id, patch),
+  async remove(id: string) { await sync.forget(id, lib.get(id).files.map((f) => f.id)); await lib.remove(id); },
+  async coverFromUrl(id: string, url: string) { return lib.setCover(id, await getImage(url)); },
+  async coverFromDisk(id: string) {
+    const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "avif"] }] });
+    return p ? lib.setCover(id, await readFile(p)) : null;
+  },
+  coverFromData: (id: string, data: Uint8Array) => lib.setCover(id, data),
+
+  /** Fichiers lâchés depuis le Finder. Rend le nombre de fichiers rattachés ou d'œuvres ajoutées. */
+  async dropFiles(paths: string[], id: string | null, kind: Kind | null) {
+    // un export (MyAnimeList, Goodreads…) lâché dans la fenêtre
+    if (!id && paths.length === 1 && /\.(xml|csv|gz)$/i.test(paths[0])) return readExport(paths[0], kind ?? "jeu");
+    const all: string[] = [];
+    for (const p of paths) {
+      if (!(await stat(p)).isDirectory()) { all.push(p); continue; }
+      const inside = await walk(p);
+      all.push(...(inside.length ? inside : [`${p}/`]));
+    }
+    const k = id ? lib.get(id).kind : kind;
+    const groups = groupFiles(all, { path: path.dirname(paths[0]), kind: k ?? "auto" }, id ? [] : lib.items.values());
+    const files = groups.flatMap((g) => g.files);
+    if (!files.length) throw new Error("Aucun fichier que l'app sache lire. Vidéos, PDF, EPUB, CBZ, CBR et dossiers d'images fonctionnent. Un audiolivre se lâche sur l'étagère Livres ou sur sa fiche.");
+    if (!id) return api.importGroups(groups);
+    await lib.addFiles(id, files);
+    void coverFromFile(id);
+    return files.length;
+  },
+  psnState: () => psn.state,
+  /** Ouvre la page de Sony, ou utilise un code NPSSO collé. Rend null si la fenêtre est fermée. */
+  async psnConnect(npsso?: string) {
+    if (npsso) await psn.signInNpsso(npsso);
+    else { const back = await askSignIn("Connexion PlayStation", psn.signInUrl, `${SCHEME}:`, win ?? undefined); if (!back) return null; await psn.signIn(back); }
+    return psn.sync(storePsn);
+  },
+  psnSync: () => psn.sync(storePsn),
+  psnDisconnect: () => psn.signOut(),
+  updateState: () => updater.state,
+  updateCheck: () => updater.check(),
+  async updateSettle() { await updater.settle(); app.quit(); },
+  updateNow() { reopen = true; app.quit(); },
+  badge(n: number) { app.setBadgeCount(Math.max(0, Math.floor(n))); },
+  /** Menu du clic droit, celui du système. */
+  cardMenu(id: string) {
+    const i = lib.get(id), f = nextFile(i);
+    const set = (patch: Partial<Item>) => void lib.update(id, patch).catch((e) => console.error(e));
+    Menu.buildFromTemplate([
+      ...(f ? [{ label: f.position && !f.position.done ? "Reprendre" : "Ouvrir", click: () => send("play", { item: id, file: f.id }) }] : []),
+      { label: "Voir la fiche", click: () => send("open", id) },
+      { type: "separator" },
+      ...STATUSES.map((s): Electron.MenuItemConstructorOptions => ({ label: statusLabel(i.kind, s), type: "radio", checked: i.status === s, click: () => set({ status: s }) })),
+      { type: "separator" },
+      { label: "Favori", type: "checkbox", checked: Boolean(i.favorite), click: () => set({ favorite: !i.favorite }) },
+      { label: "Ma note", submenu: [...[10, 8, 6, 4, 2].map((n): Electron.MenuItemConstructorOptions => ({ label: "★".repeat(n / 2), type: "radio", checked: i.rating === n, click: () => set({ rating: n }) })), { type: "separator" }, { label: "Effacer", enabled: Boolean(i.rating), click: () => set({ rating: undefined }) }] },
+      ...(f ? [{ type: "separator" as const }, { label: "Montrer dans le Finder", click: () => void filePath(id, f.id).then((p) => shell.showItemInFolder(p), (e) => send("oops", (e as Error).message)) }] : []),
+    ]).popup({ window: win ?? undefined });
+  },
+  async attachFiles(id: string, folder: boolean) {
+    const item = lib.get(id);
+    const picked = await pick({ properties: folder ? ["openDirectory"] : ["openFile", "multiSelections"] });
+    if (!picked.length) return null;
+    let paths = picked;
+    if (folder) paths = await walk(picked[0]);
+    if (folder && !paths.length) paths = [`${picked[0]}/`];
+    const groups = groupFiles(paths, { path: path.dirname(picked[0]), kind: item.kind }, []);
+    let files = groups.flatMap((g) => g.files);
+    if (!folder) {
+      const seen = new Set(files.map((f) => f.path));
+      files = [...files, ...picked.filter((p) => !seen.has(p)).map((p) => ({ path: p, label: path.basename(p) }))];
+    }
+    if (!files.length) throw new Error("Aucun fichier lisible dans ce dossier.");
+    await lib.addFiles(id, files);
+    void coverFromFile(id);
+    return lib.get(id);
+  },
+  async detachFile(id: string, fileId: string) { await sync.forget(id, [fileId]); return lib.update(id, { files: lib.get(id).files.filter((f) => f.id !== fileId) }); },
+  savePosition: (id: string, fileId: string, pos: Omit<FilePosition, "at">) => lib.savePosition(id, fileId, pos, reach(id, fileId)),
+  setDone: (id: string, fileId: string, done: boolean) => lib.setDone(id, fileId, done, reach(id, fileId)),
+  /** « J'ai vu jusqu'à cet épisode » : le statut suit. */
+  async seen(id: string, rank: number) {
+    const item = lib.get(id), s = releases.of(item);
+    const patch: Partial<Item> = { progress: rank };
+    if (s && rank >= s.eps.length && s.ended) patch.status = "termine";
+    else if (rank > 0 || item.status === "termine") patch.status = "encours";
+    if (item.status === "termine" && patch.status === "encours") patch.finishedAt = undefined;
+    return lib.update(id, patch);
+  },
+  episodesCheck: (id: string) => releases.check(id),
+  async addSequel(id: string) {
+    const r = await releases.sequel(lib.get(id));
+    const old = [...lib.items.values()].find((i) => i.kind === "anime" && i.source?.catalog === "anilist" && i.source.id === r.id);
+    if (old) return old;
+    const item = await lib.create({ ...fromCatalog(r), kind: "anime", title: r.title, status: "envie" });
+    void tryCover(item.id, r.image);
+    return item;
+  },
+  async checkFile(id: string, fileId: string) { await filePath(id, fileId); return true; },
+  async openExternal(id: string, fileId: string) {
+    const err = await shell.openPath(await filePath(id, fileId));
+    if (err) throw new Error(err);
+  },
+  async reveal(id: string, fileId: string) { shell.showItemInFolder(await filePath(id, fileId)); },
+  async openTrailer(id: string) { await shell.openExternal(await trailerOf(lib.get(id), settings)); },
+  whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
+  async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
+  openLibraryDir: () => shell.openPath(settings.libraryDir),
+
+  async addRoot(kind: Root["kind"]) {
+    const [p] = await pick({ properties: ["openDirectory"], message: "Choisis un dossier ou un disque entier", defaultPath: process.platform === "darwin" ? "/Volumes" : undefined });
+    if (p && !settings.roots.some((r) => r.path === p)) await saveSettings({ roots: [...settings.roots, { path: p, kind }] });
+    return rootsOnline();
+  },
+  async setRoots(roots: Root[]) { await saveSettings({ roots: roots.map(({ path: p, kind }) => ({ path: p, kind })) }); return rootsOnline(); },
+  roots: rootsOnline,
+  async relocateRoot(from: string) {
+    const [to] = await pick({ properties: ["openDirectory"], message: "Où se trouve ce dossier maintenant ?" });
+    if (!to) return null;
+    const moved = await lib.relocate(from, to);
+    await saveSettings({ roots: settings.roots.map((r) => (r.path === from ? { ...r, path: to } : r)) });
+    return { roots: rootsOnline(), moved };
+  },
+  async scan(rootPath: string): Promise<FoundGroup[]> {
+    const root = settings.roots.find((r) => r.path === rootPath);
+    if (!root) throw new Error("Dossier inconnu.");
+    if (!existsSync(root.path)) throw new Error("Ce disque n'est pas branché.");
+    return groupFiles(await walk(root.path, (n) => send("scan", n)), root, lib.items.values());
+  },
+  async importGroups(groups: FoundGroup[]) {
+    const jobs: typeof queue = [];
+    for (const g of groups) {
+      if (g.existingId && lib.items.has(g.existingId)) { await lib.addFiles(g.existingId, g.files); continue; }
+      let data: Partial<Item> = {};
+      if (extOf(g.files[0].path) === "epub") {
+        const e = await epubInfo(g.files[0].path).catch(() => null);
+        if (e) data = { title: e.title, creator: e.creator, isbn: e.isbn };
+      }
+      const item = await lib.create({ ...data, kind: g.kind, title: data.title || g.title, year: g.year });
+      await lib.addFiles(item.id, g.files);
+      jobs.push({ id: item.id });
+    }
+    void enrich(jobs);
+    return groups.length;
+  },
+  enrichMissing() {
+    const jobs = [...lib.items.values()].filter((i) => !i.source || !i.cover).map((i) => ({ id: i.id }));
+    void enrich(jobs);
+    return jobs.length;
+  },
+
+  async importFile(fallback: Kind) {
+    const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Exports", extensions: ["csv", "zip", "xml", "gz"] }] });
+    return p ? readExport(p, fallback) : null;
+  },
+  /** Trouve le SteamID en passant par la page de connexion de Steam. */
+  async steamConnect() {
+    const back = await askSignIn("Connexion Steam", STEAM_SIGN_IN, STEAM_BACK, win ?? undefined);
+    if (!back) return null;
+    await saveSettings({ steamUser: steamIdOf(back) });
+    return settings;
+  },
+  async importSteam() { return { source: "Steam", ...(await importEntries(await steamLibrary(settings.steamKey, settings.steamUser))) }; },
+
+  async moveLibrary() {
+    const [p] = await pick({ properties: ["openDirectory", "createDirectory"], message: "Choisis le nouveau dossier de ta bibliothèque" });
+    if (!p || p === settings.libraryDir) return false;
+    const from = settings.libraryDir;
+    if (p.startsWith(`${from}/`)) throw new Error("Choisis un dossier en dehors de la bibliothèque actuelle.");
+    await lib.flush();
+    // un dossier qui contient déjà une bibliothèque est ouvert tel quel ; sinon on y copie l'actuelle, sans effacer l'ancienne
+    if (!existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"))) {
+      await cp(path.join(from, "items"), path.join(p, "items"), { recursive: true });
+      for (const d of ["covers", "sync"]) if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true });
+    }
+    await saveSettings({ libraryDir: p });
+    await openLibrary();
+    return true;
+  },
+  reload: () => openLibrary(),
+
+  async videoInfo(id: string, fileId: string, hevc: boolean) { return ff.videoInfo(await filePath(id, fileId), { hevc }); },
+  async prepareStream(id: string, fileId: string, o: { sid: string; t: number; audio: number; copy: boolean }) {
+    const file = await filePath(id, fileId);
+    const offset = o.copy ? await ff.keyframeBefore(file, o.t) : Math.max(0, o.t);
+    const q = new URLSearchParams({ sid: o.sid, t: String(offset), audio: String(o.audio), copy: o.copy ? "1" : "", n: String(Date.now()) });
+    return { url: `app://local/stream/${id}/${fileId}?${q}`, offset };
+  },
+  stopStream: (sid: string) => ff.stopStream(sid),
+  async subtitle(id: string, fileId: string, subId: string) { return ff.subtitles(await filePath(id, fileId), subId, cacheDir()); },
+  async pickSubtitle() {
+    const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Sous-titres", extensions: ["srt", "ass", "ssa", "vtt"] }] });
+    return p ? { id: `f${p}`, title: path.basename(p) } : null;
+  },
+  async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
+  /** Durée et chapitres de toutes les parties audio d'une fiche. */
+  async audioParts(id: string, fileId: string): Promise<AudioPart[]> {
+    let files: { id: string; path: string }[] = lib.get(id).files.filter((f) => readerFor(f.path) === "audio" && existsSync(f.path));
+    const [book, inner] = fileId.split("~");
+    if (inner !== undefined) {
+      const names = (await epubOverlay(await filePath(id, book)))?.audio ?? [];
+      files = [];
+      for (let n = 0; n < names.length; n++) files.push({ id: `${book}~${n}`, path: await filePath(id, `${book}~${n}`) });
+    }
+    const out: AudioPart[] = [];
+    for (let i = 0; i < files.length; i += 4) out.push(...await Promise.all(files.slice(i, i + 4).map(async (f) => {
+      const p = await ff.probe(f.path);
+      return { id: f.id, duration: p.duration, chapters: p.chapters, direct: ["aac", "mp3", "opus", "vorbis", "flac"].includes(p.audio[0]?.codec) || /^pcm_/.test(p.audio[0]?.codec ?? "") };
+    })));
+    return out;
+  },
+  syncState: (id: string, fileId: string) => sync.state(id, fileId),
+  syncData: (id: string, fileId: string) => sync.data(id, fileId),
+  syncStart: (id: string, fileId: string, book: BookText) => sync.start(id, fileId, book),
+  syncStop: () => sync.stop(),
+  addTime: (id: string, field: "readTime" | "listenTime", seconds: number) => lib.addTime(id, field, seconds),
+  releaseFiles() { closeComics(); },
+  fullscreen: (on: boolean) => win?.setFullScreen(on),
+};
+export type Api = typeof api;
+
+// ---------- app://local/… : interface, pochettes, fichiers et flux ----------
+const MIME: Record<string, string> = {
+  html: "text/html; charset=utf-8", js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  webp: "image/webp", gif: "image/gif", avif: "image/avif", wasm: "application/wasm", woff2: "font/woff2", json: "application/json", pdf: "application/pdf", epub: "application/epub+zip",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", mkv: "video/x-matroska", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", m4b: "audio/mp4", aac: "audio/aac",
+  flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav",
+};
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' https: data: blob:; font-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'";
+
+async function sendFile(file: string, req: Request, headers: Record<string, string> = {}): Promise<Response> {
+  const { size } = await stat(file);
+  const h: Record<string, string> = { "Content-Type": MIME[extOf(file)] ?? "application/octet-stream", "Accept-Ranges": "bytes", ...headers };
+  const m = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
+  let start = 0, end = size - 1;
+  if (m && (m[1] || m[2])) {
+    if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(end, +m[2]); } else start = Math.max(0, size - +m[2]);
+    if (start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+    h["Content-Range"] = `bytes ${start}-${end}/${size}`;
+  }
+  h["Content-Length"] = String(size ? end - start + 1 : 0);
+  if (req.method === "HEAD" || !size) return new Response(null, { status: m ? 206 : 200, headers: h });
+  const s = createReadStream(file, { start, end });
+  s.on("error", (e) => console.error("[lecture]", e.message)); // disque débranché en pleine lecture
+  return new Response(Readable.toWeb(s) as ReadableStream, { status: m ? 206 : 200, headers: h });
+}
+
+async function handle(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  try {
+    switch (parts[0]) {
+      case "cover": return await sendFile(path.join(lib.coversDir, path.basename(parts[1])), req, { "Cache-Control": "max-age=31536000" });
+      case "file": return await sendFile(await filePath(parts[1], parts[2]), req);
+      case "page": {
+        const c = await comic(await filePath(parts[1], parts[2]), cacheDir());
+        const i = Number(parts[3]);
+        const w = Number(url.searchParams.get("w"));
+        if (w) {
+          // vignette ; les formats que macOS ne sait pas réduire passent tels quels
+          const img = nativeImage.createFromBuffer(await c.read(i));
+          if (!img.isEmpty()) return new Response(new Uint8Array(img.resize({ width: Math.min(w, 600), quality: "good" }).toJPEG(78)), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600" } });
+        }
+        return new Response(new Uint8Array(await c.read(i)), { headers: { "Content-Type": MIME[extOf(c.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
+      }
+      case "stream": {
+        const file = await filePath(parts[1], parts[2]);
+        const p = await ff.probe(file);
+        const q = url.searchParams;
+        const audio = Number(q.get("audio") ?? 0);
+        const body = ff.openStream({
+          sid: q.get("sid")!, file, t: Number(q.get("t")), audio, copy: Boolean(q.get("copy")), hevc: p.video?.codec === "hevc",
+          copyAudio: p.audio[audio]?.codec === "aac", mac: process.platform === "darwin",
+        });
+        return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
+      }
+      default: {
+        const file = path.join(ui, path.normalize(`/${parts.join("/") || "index.html"}`));
+        return await sendFile(file, req, { "Content-Security-Policy": CSP });
+      }
+    }
+  } catch (e) {
+    return new Response((e as Error).message, { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
+}
+
+// ---------- fenêtre ----------
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360, height: 880, minWidth: 900, minHeight: 600, show: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 33, y: 29 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#fdfdfd",
+    webPreferences: { preload: path.join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.once("ready-to-show", () => win?.show());
+  win.on("enter-full-screen", () => send("fullscreen", true));
+  win.on("leave-full-screen", () => send("fullscreen", false));
+  // rien ne remplace l'app dans sa fenêtre ; les liens s'ouvrent dans le navigateur
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://local/")) { e.preventDefault(); if (/^https?:/.test(url)) void shell.openExternal(url); } });
+  void win.loadURL("app://local/index.html");
+}
+
+function menu() {
+  const go = (label: string, view: string, accelerator?: string): Electron.MenuItemConstructorOptions => ({ label, accelerator, click: () => send("go", view) });
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ label: app.name, submenu: [{ role: "about", label: "À propos" }, { type: "separator" }, go("Réglages…", "reglages", "Cmd+,"), { type: "separator" }, { role: "hide", label: "Masquer" }, { role: "quit", label: "Quitter" }] } as Electron.MenuItemConstructorOptions] : []),
+    { label: "Fichier", submenu: [go("Ajouter une œuvre…", "ajouter", "CmdOrCtrl+N"), go("Rechercher", "recherche", "CmdOrCtrl+F"), { type: "separator" }, { role: "close", label: "Fermer la fenêtre" }] },
+    { label: "Édition", submenu: [{ role: "undo", label: "Annuler" }, { role: "redo", label: "Rétablir" }, { type: "separator" }, { role: "cut", label: "Couper" }, { role: "copy", label: "Copier" }, { role: "paste", label: "Coller" }, { role: "selectAll", label: "Tout sélectionner" }] },
+    { label: "Présentation", submenu: [go("Accueil", "accueil", "CmdOrCtrl+1"), ...KINDS.map((k, i) => go(k.plural, k.id, `CmdOrCtrl+${i + 2}`)), { type: "separator" }, { role: "togglefullscreen", label: "Plein écran" }, { role: "toggleDevTools", label: "Outils de développement" }] },
+  ]));
+}
+
+app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+app.on("window-all-closed", () => { ff.stopAllStreams(); closeComics(); if (process.platform !== "darwin") app.quit(); });
+let flushed = false;
+app.on("before-quit", (e) => {
+  ff.stopAllStreams();
+  sync.stop();
+  if (flushed || !lib) return;
+  e.preventDefault();
+  void lib.flush().then(() => { flushed = true; app.quit(); });
+});
+
+void app.whenReady().then(async () => {
+  setFetch(((u: string, i?: RequestInit) => net.fetch(u, i)) as typeof fetch);
+  await loadSettings();
+  await rm(path.join(cacheDir(), "tmp"), { recursive: true, force: true });
+  await openLibrary();
+  protocol.handle("app", handle);
+  session.defaultSession.setPermissionRequestHandler((_w, perm, cb) => cb(perm === "fullscreen"));
+  ipcMain.handle("api", async (e, name: string, args: unknown[]) => {
+    if (e.senderFrame !== win?.webContents.mainFrame || !Object.hasOwn(api, name)) throw new Error("refusé");
+    // Electron préfixe les erreurs lancées ici : on les renvoie comme données pour garder un message propre
+    try { return { ok: await (api as Record<string, (...a: any[]) => unknown>)[name](...args) }; } catch (err) { return { error: (err as Error).message }; }
+  });
+  menu();
+  createWindow();
+  await releases.load();
+  send("episodes", releases.all);
+  // au lancement, puis en surveillant les fiches ajoutées et les sorties du jour
+  const watch = () => void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
+  setTimeout(watch, 4000);
+  // une pochette qui n'était pas arrivée : nouvel essai à chaque lancement
+  setTimeout(() => { const l = [...(lib?.items.values() ?? [])].filter((i) => i.source && !i.cover).map((i) => ({ id: i.id })); if (l.length) void enrich(l); }, 3000);
+  setInterval(watch, 5 * 60_000);
+  const consoles = () => { if (psn.state.connected && !libraryError) void psn.sync(storePsn).catch((e) => console.error("[psn]", (e as Error).message)); };
+  void psn.load().then(() => { setTimeout(consoles, 8000); setInterval(consoles, 6 * 3_600_000); });
+  const fresh = () => void updater.check().catch((e) => console.error("[maj]", (e as Error).message));
+  void updater.start().then(() => { setTimeout(fresh, 5000); setInterval(fresh, 3 * 3_600_000); }, (e) => console.error("[maj]", (e as Error).message));
+  let before = "";
+  setInterval(() => {
+    const r = rootsOnline();
+    const key = JSON.stringify(r);
+    if (key !== before) { before = key; send("roots", r); }
+  }, 4000);
+});
