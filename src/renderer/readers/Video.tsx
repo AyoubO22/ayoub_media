@@ -86,6 +86,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
         v.currentTime = t;
       } else {
         setTarget(t);
+        setTime(t);
         const s = await api.prepareStream(item.id, file.id, { sid: sid.current, t, audio: a, copy: m === "copy" });
         if (me !== turn.current) return;
         offsetRef.current = s.offset;
@@ -147,6 +148,8 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     if (!v || !info) return;
     t = Math.max(0, Math.min(t, duration - 1));
     if (mode === "direct") { v.currentTime = t; setTime(t); return; }
+    // un chargement encore en cours ne doit plus toucher à la position demandée
+    turn.current++;
     // en flux, chaque saut relance ffmpeg : on attend la fin du geste
     setTarget(t);
     setTime(t);
