@@ -1,6 +1,6 @@
 // Où regarder en ligne : seulement les plateformes officielles, d'après AniList et TMDB (données JustWatch).
 import type { Item, Kind, Online, Place, Settings } from "../shared/types.ts";
-import { brand } from "../shared/platforms.ts";
+import { brand, PLATFORMS } from "../shared/platforms.ts";
 import { anilistStreams, bestMatch, search, tmdbProviders } from "./catalogs.ts";
 
 const tidy = (s: string) => s.replace(/\s+(Standard )?with Ads$/i, "").replace(/\s+(Amazon|Apple TV) Channel$/i, "").trim();
@@ -44,5 +44,5 @@ export async function whereToWatch(i: Item, episode: number | undefined, k: Sett
     for (const s of p.paid) if (!p.included.includes(s)) places.push({ site: tidy(s), url: p.url, paid: true });
   });
   await Promise.all(tries);
-  return { places: rank(places.filter((p) => /^https?:\/\//i.test(p.url)), k.platforms), all: justwatch(i.title, country), country, failed: failed > 0 && !places.length };
+  return { places: rank(places.filter((p) => /^https?:\/\//i.test(p.url)), k.platforms.filter((p) => PLATFORMS.includes(p))), all: justwatch(i.title, country), country, failed: failed > 0 && !places.length };
 }
