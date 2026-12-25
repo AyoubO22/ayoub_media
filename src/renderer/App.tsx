@@ -11,7 +11,7 @@ import { Panel } from "./views/Panel.tsx";
 import { AddDialog } from "./views/Add.tsx";
 import { VideoPlayer } from "./readers/Video.tsx";
 import { AudioPlayer } from "./readers/Audio.tsx";
-import { ComicReader } from "./readers/Comic.tsx";
+import { MangaReader } from "./readers/Manga.tsx";
 const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
 const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 
@@ -51,7 +51,7 @@ function Reader() {
   return (
     <div className="reader" key={file.id}>
       <Suspense fallback={null}>
-        {type === "video" ? <VideoPlayer {...props} /> : type === "comic" ? <ComicReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
+        {type === "video" ? <VideoPlayer {...props} /> : type === "comic" || (type === "pdf" && item.kind === "manga") ? <MangaReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
       </Suspense>
     </div>
   );

@@ -33,10 +33,10 @@ const until = async (what, f, ms = 15_000) => { const end = Date.now() + ms; let
 const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.items));
 const item = async (t) => (await items()).find((i) => i.title === t);
 const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
-// trois tiers indépendants, à lancer en parallèle : PART=video, PART=voix et PART=reste
+// quatre parts indépendants, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs et PART=reste
 const VIDEO = /^(mp4|mkv|série|anime|musique|audiolivre)/;
 const only = process.env.PART;
-const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
+const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : /^(manga|dossier|pdf|epub|folio)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card", { hasText: title }).click(); };
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
@@ -49,9 +49,9 @@ try {
     await page.getByRole("button", { name: /^Ajouter \d+$/ }).waitFor();
     await shot("02-analyse");
     await page.getByRole("button", { name: /^Ajouter \d+$/ }).click();
-    await until("fiches créées", async () => (await items()).length >= 9);
+    await until("fiches créées", async () => (await items()).length >= 10);
     const got = (await items()).map((i) => `${i.kind}|${i.title}|${i.files.length}`).sort();
-    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|2", "manga|Kaze|1", "manga|Sora|2", "musique|Rivage|1", "serie|Nuit Blanche|2"]);
+    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|2", "manga|Kaze|1", "manga|Mizu|1", "manga|Sora|2", "musique|Rivage|1", "serie|Nuit Blanche|2"]);
     await until("pochettes tirées des fichiers", async () => (await items()).filter((i) => i.cover).length >= 7, 45_000);
   });
   await step("mp4 lu directement, sous-titre voisin en cp1252", async () => {
@@ -158,30 +158,76 @@ try {
     await until("reprise", async () => (await snd())?.t > f.position.value - 4);
     await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
   });
+  const pill = (t) => page.locator(".mg-pill em", { hasText: new RegExp(`^${t}$`) }).waitFor();
+  const still = () => until("feuille posée", async () => !(await page.locator(".mg-leaf").count()));
+  const tune = async (...names) => { await page.mouse.move(400, 300); await page.mouse.move(420, 320); await page.getByRole("button", { name: "Réglages de lecture" }).click(); for (const n of names) await page.locator(".mg-tune").getByRole("button", { name: n, exact: true }).click(); await page.getByRole("button", { name: "Réglages de lecture" }).click(); };
   await step("manga cbz de droite à gauche, reprise, tome suivant", async () => {
     await openSheet("Mangas", "Sora");
     await page.locator(".hero .primary").click();
-    await until("page 1", async () => page.evaluate(() => document.querySelector(".pages img")?.naturalWidth === 600));
-    await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft");
-    await page.getByText("3 / 6").waitFor();
-    await page.getByLabel("Affichage").selectOption("double");
-    await until("deux pages", async () => (await page.locator(".pages img").count()) === 2);
+    await until("page 1", async () => page.evaluate(() => document.querySelector(".mg-side img")?.naturalWidth === 600));
+    await pill("1 / 6");
+    await page.keyboard.press("ArrowLeft"); await pill("2-3 / 6"); await still();
+    // la page lue en premier est à droite
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".mg-side")].map((n) => n.className.split(" ")[1])), ["r", "l"]);
     await shot("06-manga");
     await closeReader();
-    await until("position", async () => (await item("Sora")).files[0].position?.value === 2 || (await item("Sora")).files[0].position?.value === 3);
+    await until("position", async () => (await item("Sora")).files[0].position?.value === 2);
     await page.locator(".hero .primary", { hasText: "Reprendre" }).click();
-    await page.getByText("2-3 / 6").waitFor();
-    await page.keyboard.press("End"); await page.getByText("6 / 6").waitFor(); await page.keyboard.press("ArrowLeft");
+    await pill("2-3 / 6");
+    await tune("Une page"); await pill("2 / 6");
+    await page.keyboard.press("ArrowLeft"); await pill("3 / 6"); await still();
+    await tune("Double");
+    await page.keyboard.press("End"); await pill("6 / 6"); await still(); await page.keyboard.press("ArrowLeft");
     await page.locator(".r-top", { hasText: "Tome 2" }).waitFor();
-    await page.getByLabel("Affichage").selectOption("bande");
-    await until("bande", async () => (await page.locator(".pages.bande img").count()) === 6);
+    await tune("Défilement");
+    await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6 && (await page.locator(".pages.bande img").count()) >= 2);
+    await page.waitForTimeout(500);
+    await page.evaluate(() => { const n = document.querySelector(".pages.bande"); n.scrollTop = n.scrollHeight * 0.55; });
+    await pill("4 / 6");
     await closeReader();
     assert.equal((await item("Sora")).progress, 1);
+  });
+  await step("manga en pdf : page tenue à la souris, trackpad, planche double, vignettes, pochette", async () => {
+    await openSheet("Mangas", "Mizu");
+    await page.locator(".hero .primary").click();
+    await until("page dessinée", async () => page.evaluate(() => document.querySelector(".mg-side img")?.naturalHeight > 800));
+    await pill("1 / 18");
+    const box = await page.locator(".mg-stage").boundingBox(), y = box.height / 2;
+    // tirer un peu puis lâcher : la page revient
+    await page.mouse.move(box.width * 0.35, y); await page.mouse.down(); await page.mouse.move(box.width * 0.42, y, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up(); await still(); await pill("1 / 18");
+    // tirer loin : elle tourne ; en route, elle suit la main
+    await page.mouse.move(box.width * 0.25, y); await page.mouse.down(); await page.mouse.move(box.width * 0.52, y, { steps: 10 });
+    assert.equal(await page.locator(".mg-leaf .mg-strip").count(), 14);
+    await page.waitForTimeout(250); await shot("06-manga-page-tenue");
+    await page.mouse.move(box.width * 0.8, y, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up(); await pill("2-3 / 18"); await still();
+    // deux doigts sur le trackpad : une page par geste, pas davantage
+    await page.mouse.move(box.width / 2, y);
+    for (let n = 0; n < 24; n++) { await page.mouse.wheel(-40, 0); await page.waitForTimeout(8); }
+    await pill("4-5 / 18"); await page.waitForTimeout(700); await pill("4-5 / 18");
+    // la page 6 est une planche double : elle prend les deux côtés
+    await page.keyboard.press("ArrowLeft"); await pill("6 / 18"); await still();
+    assert.equal(await page.locator(".mg-side img").count(), 2);
+    // clic à droite : retour en arrière
+    await page.mouse.click(box.width * 0.9, y); await pill("4-5 / 18"); await still();
+    // glisser sur les vignettes montre un aperçu, relâcher y va
+    await page.mouse.move(box.width / 2, y + 5);
+    const s = await page.getByRole("slider", { name: "Page" }).boundingBox();
+    await page.mouse.move(s.x + s.width * 0.9, s.y + 20); await page.mouse.down(); await page.mouse.move(s.x + s.width * 0.42, s.y + 20, { steps: 5 });
+    await until("aperçu", async () => (await page.locator(".mg-peek img").count()) >= 1); await page.waitForTimeout(500); await shot("06-manga-apercu");
+    await page.mouse.up(); await until("arrivée", async () => /^1[0-2]/.test(await page.locator(".mg-pill em").innerText())); await still();
+    await page.getByRole("button", { name: "Toutes les pages" }).click(); await until("vignettes", async () => (await page.locator(".mg-grid img").count()) >= 12); await page.waitForTimeout(400); await shot("06-manga-pages");
+    await page.getByRole("button", { name: "Page 17", exact: true }).click(); await until("page 17", async () => /17/.test(await page.locator(".mg-pill em").innerText())); await still();
+    await page.mouse.dblclick(box.width / 2, y); await until("zoom", async () => page.locator(".mg-lens.zoomed").count()); await page.keyboard.press("Escape"); await until("dézoom", async () => !(await page.locator(".mg-lens.zoomed").count()));
+    await page.keyboard.press("End"); await still(); await page.waitForTimeout(100); await page.keyboard.press("ArrowLeft");
+    await page.getByRole("heading", { name: "Tu as fini" }).waitFor(); await shot("06-manga-fin");
+    await page.locator(".mg-end").getByRole("button", { name: "Fermer" }).click();
+    const i = await until("terminé", async () => { const x = await item("Mizu"); return x.files[0].position?.done && x.cover && x; });
+    assert.equal(i.files[0].position.total, 18);
   });
   await step("dossier d'images", async () => {
     await openSheet("Mangas", "Kaze");
     await page.locator(".hero .primary").click();
-    await page.getByText("1 / 6").waitFor();
+    await pill("1 / 6");
     await closeReader();
   });
   await step("pdf : pages, recherche, reprise, pochette", async () => {
@@ -378,7 +424,7 @@ try {
     await shot("09-reglages");
     for (let n = 0; n < 2; n++) { await page.getByRole("button", { name: "Choisir un fichier" }).click(); await until("importé", async () => await item("Akira")); await page.waitForTimeout(500); }
     const all = await items();
-    assert.equal(all.length, 11);
+    assert.equal(all.length, 12);
     const c = all.find((i) => i.title === "Celeste");
     assert.deepEqual([c.kind, c.rating, c.status, c.finishedAt], ["jeu", 10, "termine", "2025-03-12"]);
     assert.equal(all.find((i) => i.title === "Akira").rating, 9);

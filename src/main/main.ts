@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -424,6 +424,12 @@ async function handle(req: Request): Promise<Response> {
       case "page": {
         const c = await comic(await filePath(parts[1], parts[2]), cacheDir());
         const i = Number(parts[3]);
+        const w = Number(url.searchParams.get("w"));
+        if (w) {
+          // vignette ; les formats que macOS ne sait pas réduire passent tels quels
+          const img = nativeImage.createFromBuffer(await c.read(i));
+          if (!img.isEmpty()) return new Response(new Uint8Array(img.resize({ width: Math.min(w, 600), quality: "good" }).toJPEG(78)), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600" } });
+        }
         return new Response(new Uint8Array(await c.read(i)), { headers: { "Content-Type": MIME[extOf(c.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
       }
       case "stream": {

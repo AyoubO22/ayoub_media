@@ -34,6 +34,26 @@ function pdf(pages) {
   return `${out}xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer << /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
 }
 
+/** Un manga en PDF, comme ceux qu'on trouve : une image par page, avec une planche double. */
+function mangaPdf(jpegs, wide) {
+  const out = [], off = [];
+  let at = 0;
+  const put = (b) => { b = Buffer.from(b, "latin1"); out.push(b); at += b.length; };
+  const obj = (body) => { off.push(at); put(`${off.length} 0 obj\n`); for (const b of body) typeof b === "string" ? put(b) : (out.push(b), at += b.length); put("\nendobj\n"); };
+  put("%PDF-1.4\n");
+  obj(["<< /Type /Catalog /Pages 2 0 R >>"]);
+  obj([`<< /Type /Pages /Count ${jpegs.length} /Kids [${jpegs.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] >>`]);
+  jpegs.forEach((j, i) => {
+    const w = i === wide ? 1200 : 600, s = `q ${w} 0 0 900 0 0 cm /I Do Q`;
+    obj([`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} 900] /Resources << /XObject << /I ${4 + i * 3} 0 R >> >> /Contents ${5 + i * 3} 0 R >>`]);
+    obj([`<< /Type /XObject /Subtype /Image /Width 600 /Height 900 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>\nstream\n`, j, "\nendstream"]);
+    obj([`<< /Length ${s.length} >>\nstream\n${s}\nendstream`]);
+  });
+  const x = at;
+  put(`xref\n0 ${off.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer << /Size ${off.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`);
+  return Buffer.concat(out);
+}
+
 export async function makeDisk(root) {
   const d = (...p) => path.join(root, ...p);
   await rm(root, { recursive: true, force: true });
@@ -65,6 +85,7 @@ export async function makeDisk(root) {
   const pages = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => readFile(d(`Mangas/Kaze/p0${n}.jpg`))));
   await writeFile(d("Mangas/Sora T01.cbz"), zip(pages.map((p, i) => [`Sora/${i + 1}.jpg`, p])));
   await writeFile(d("Mangas/Sora T02.cbr"), zip(pages.map((p, i) => [`${i + 1}.jpg`, p]))); // un zip déguisé en .cbr
+  await writeFile(d("Mangas/Mizu.pdf"), mangaPdf([...pages, ...pages, ...pages], 5));
   await rm(d("Mangas/Kaze"), { recursive: true });
   await mkdir(d("Mangas/Kaze/Chapitre 1"), { recursive: true });
   await Promise.all(pages.map((p, i) => writeFile(d(`Mangas/Kaze/Chapitre 1/${i + 1}.jpg`), p)));
