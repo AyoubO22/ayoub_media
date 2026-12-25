@@ -4,7 +4,7 @@ import type { Item } from "../../shared/types.ts";
 import { code, follow, hasEpisodes, out, watched, type Episode, type Schedule } from "../../shared/episodes.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Cover } from "../ui.tsx";
+import { Line, Tile } from "../ui.tsx";
 
 const DAY = 86_400_000;
 const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
@@ -69,9 +69,9 @@ export function News() {
   const fresh = mine.flatMap((x) => { const l = x.s.eps.slice(x.f.seen).filter((e) => out(e, now) && e.t! > now - 30 * DAY); return l.length ? [{ ...x, e: l[l.length - 1], n: l.length }] : []; }).sort((a, b) => b.e.t! - a.e.t!);
   const soon = mine.flatMap((x) => (x.f.coming && x.f.coming.t! < now + 30 * DAY ? [{ ...x, e: x.f.coming }] : [])).sort((a, b) => a.e.t! - b.e.t!).slice(0, 12);
   const next = mine.filter((x) => x.s.sequel && x.s.sequel.status !== "fini" && !items.some((i) => i.kind === "anime" && i.source?.id === x.s.sequel!.id));
-  const row = (item: Item, title: string, text: string) => <li key={item.id + title}><button onClick={() => open(item.id)}><Cover item={item} /><span><b>{title}</b><small>{text}</small></span></button></li>;
+  const row = (item: Item, title: string, text: string) => <Line key={item.id + title} onClick={() => open(item.id)} icon={<Tile item={item} />} title={title} text={text} />;
   return <>
-    {fresh.length > 0 && <section><h2>Nouveaux épisodes</h2><ul className="news">{fresh.map((x) => row(x.item, x.item.title, x.n > 1 ? `${x.n} épisodes, le dernier ${when(x.e.t!)}` : `${full(x.e, x.s)}, sorti ${when(x.e.t!)}`))}</ul></section>}
-    {soon.length + next.length > 0 && <section><h2>Bientôt</h2><ul className="news">{soon.map((x) => row(x.item, x.item.title, `${full(x.e, x.s)}, ${when(x.e.t!)}`))}{next.map((x) => row(x.item, x.s.sequel!.title, `Suite ${SEQUEL[x.s.sequel!.status]}`))}</ul></section>}
+    {fresh.length > 0 && <section><h2>Nouveaux épisodes</h2><ul className="lines news">{fresh.map((x) => row(x.item, x.item.title, x.n > 1 ? `${x.n} épisodes, le dernier ${when(x.e.t!)}` : `${full(x.e, x.s)}, sorti ${when(x.e.t!)}`))}</ul></section>}
+    {soon.length + next.length > 0 && <section><h2>Bientôt</h2><ul className="lines news">{soon.map((x) => row(x.item, x.item.title, `${full(x.e, x.s)}, ${when(x.e.t!)}`))}{next.map((x) => row(x.item, x.s.sequel!.title, `Suite ${SEQUEL[x.s.sequel!.status]}`))}</ul></section>}
   </>;
 }

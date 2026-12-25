@@ -1,10 +1,12 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, BookOpen, CalendarDays, Clapperboard, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
+import { BarChart3, BookOpen, CalendarDays, Clapperboard, Gamepad2, HardDrive, House, LibraryBig, Plus, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
 import { justOut } from "../shared/episodes.ts";
 import { StoreProvider, useStore, type View } from "./store.tsx";
-import { Home, Journal, Stats } from "./views/Home.tsx";
+import { Home } from "./views/Home.tsx";
+import { Journal } from "./views/Journal.tsx";
+import { Stats } from "./views/Stats.tsx";
 import { Shelf } from "./views/Shelf.tsx";
 import { Disks } from "./views/Disks.tsx";
 import { Prefs } from "./views/Prefs.tsx";
@@ -20,24 +22,36 @@ const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 
 const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2 };
 
+/** Un travail en cours : un anneau qui se remplit. */
+const Work = ({ text, title, part }: { text: string; title: string; part: number }) => <div className="work" role="status" title={`${title}, ${Math.floor(part * 100)} %`}><span style={{ "--part": part } as React.CSSProperties} /><small>{text}</small><span className="sr">{title}</span></div>;
+
+/** En haut de la page : chercher et ajouter. */
+function Top() {
+  const { view, query, setQuery, add } = useStore();
+  return (
+    <div className="top">
+      <label className="search"><Search size={14} /><input id="recherche" type="search" placeholder="Rechercher" aria-label="Rechercher dans ma bibliothèque" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} /></label>
+      <button className="round" aria-label="Ajouter une œuvre" title="Ajouter une œuvre" onClick={() => add(KINDS.find((k) => k.id === view)?.id ?? "film")}><Plus size={18} /></button>
+    </div>
+  );
+}
+
 function Side() {
-  const { view, go, items, query, setQuery, enrich, voice, byId, update, run } = useStore();
-  const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}>{view === v && !query && <span className="pill" />}<Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
+  const { view, go, query, enrich, voice, byId, update, run } = useStore();
+  const link = (v: View, label: string, Icon: typeof House) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}>{view === v && !query && <span className="pill" />}<Icon size={20} strokeWidth={1.8} />{label}</button>;
   return (
     <nav className="side" aria-label="Navigation">
       <div className="drag" />
-      <label className="search"><Search size={15} /><input id="recherche" type="search" placeholder="Ma bibliothèque" aria-label="Rechercher dans ma bibliothèque" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} /></label>
       {link("accueil", "Accueil", House)}
-      <hr />
-      {KINDS.map((k) => link(k.id, k.plural, ICONS[k.id], items.filter((i) => i.kind === k.id).length))}
-      <hr />
+      {KINDS.map((k) => link(k.id, k.plural, ICONS[k.id]))}
       {link("journal", "Journal", CalendarDays)}
       {link("stats", "Statistiques", BarChart3)}
+      <span className="grow" />
       {link("disques", "Disques", HardDrive)}
       {link("reglages", "Réglages", Gear)}
-      {update?.step === "prete" && <button className="maj" onClick={() => void run(api.updateNow())}><b>Mise à jour prête</b><small>{update.message ? "macOS l'a bloquée, voir les Réglages" : "Redémarrer pour l'installer"}</small></button>}
-      {voice && <div className="enrich" role="status"><small>{voice.state.phase === "modele" ? "Modèle vocal" : "Analyse de la voix"}, {Math.floor(voice.state.part * 100)} %</small><b>{byId.get(voice.item)?.title}</b><span className="bar"><i style={{ width: `${voice.state.part * 100}%` }} /></span></div>}
-      {enrich && <div className="enrich" role="status"><small>Fiche {enrich.done + 1} sur {enrich.total}</small><b>{enrich.title}</b><span className="bar"><i style={{ width: `${(enrich.done / enrich.total) * 100}%` }} /></span></div>}
+      {update?.step === "prete" && <button className="maj" onClick={() => void run(api.updateNow())}><b>Mise à jour prête</b><small>{update.message ? "macOS l'a bloquée, voir les Réglages" : "Installer"}</small></button>}
+      {voice && <Work text={voice.state.phase === "modele" ? "Modèle" : "Voix"} title={byId.get(voice.item)?.title ?? ""} part={voice.state.part} />}
+      {enrich && <Work text={`${enrich.done + 1} sur ${enrich.total}`} title={enrich.title} part={enrich.done / enrich.total} />}
     </nav>
   );
 }
@@ -119,7 +133,7 @@ function Shell() {
       <div className="app" inert={Boolean(playing)}>
         <Side />
         <main>
-          <div className="drag" />
+          <Top />
           {libraryError ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
             : query.trim() || view === "accueil" ? <Home /> : view === "journal" ? <Journal /> : view === "stats" ? <Stats /> : view === "disques" ? <Disks /> : view === "reglages" ? <Prefs /> : <Shelf key={view} kind={view} />}
         </main>

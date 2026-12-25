@@ -1,0 +1,21 @@
+/* Les dix palettes de Mensualia : cinq paliers, du pâle à l'intense, et le fond assorti. */
+[data-palette="rouge"], [data-palette="rouge"] .reader { --h0: #3a2221; --h1: #5c2827; --h2: #922c2d; --h3: #c91c28; --h4: #ff1a2c; --fond: #0e0e10; }
+[data-palette="peche"], [data-palette="peche"] .reader { --h0: #3a2620; --h1: #5e382b; --h2: #99543d; --h3: #de7353; --h4: #ff9a78; --fond: #140e0c; }
+[data-palette="orange"], [data-palette="orange"] .reader { --h0: #38281a; --h1: #5c3b1b; --h2: #995a16; --h3: #e07b10; --h4: #ff9d2e; --fond: #130f0a; }
+[data-palette="jaune"], [data-palette="jaune"] .reader { --h0: #342d18; --h1: #54461a; --h2: #8a7018; --h3: #cda41c; --h4: #ffd53d; --fond: #12100a; }
+[data-palette="vert"], [data-palette="vert"] .reader { --h0: #1f3228; --h1: #26503a; --h2: #2c7a54; --h3: #2fa46e; --h4: #45d690; --fond: #0c120f; }
+[data-palette="turquoise"], [data-palette="turquoise"] .reader { --h0: #1a3233; --h1: #1d4e50; --h2: #1e7a7c; --h3: #22a8a8; --h4: #3cddd6; --fond: #0b1212; }
+[data-palette="bleu"], [data-palette="bleu"] .reader { --h0: #202b3d; --h1: #28446b; --h2: #2f65a8; --h3: #3480e0; --h4: #5aa6ff; --fond: #0c1016; }
+[data-palette="lilas"], [data-palette="lilas"] .reader { --h0: #2d2540; --h1: #45336b; --h2: #6b47ad; --h3: #8f55e6; --h4: #b07cff; --fond: #110e17; }
+[data-palette="rose"], [data-palette="rose"] .reader { --h0: #3a2230; --h1: #5e2a45; --h2: #99376b; --h3: #d63384; --h4: #ff5ca8; --fond: #140d11; }
+[data-palette="graphite"], [data-palette="graphite"] .reader { --h0: #2a2a2e; --h1: #424249; --h2: #6c6c76; --h3: #a3a3ae; --h4: #f0f0f5; --fond: #0e0e10; }
+[data-cf-theme="light"][data-palette="rouge"], [data-cf-theme="light"] .swatches [data-palette="rouge"] { --h0: #fff0ed; --h1: #fcc8bf; --h2: #f07c70; --h3: #cd1a24; --h4: #4e000e; --fond: #fdfdfd; }
+[data-cf-theme="light"][data-palette="peche"], [data-cf-theme="light"] .swatches [data-palette="peche"] { --h0: #fff1ec; --h1: #ffd3c4; --h2: #fba088; --h3: #cf4f33; --h4: #6b1d0c; --fond: #fff8f5; }
+[data-cf-theme="light"][data-palette="orange"], [data-cf-theme="light"] .swatches [data-palette="orange"] { --h0: #fff3e6; --h1: #ffd7ae; --h2: #f9a34b; --h3: #c05500; --h4: #572300; --fond: #fff9f2; }
+[data-cf-theme="light"][data-palette="jaune"], [data-cf-theme="light"] .swatches [data-palette="jaune"] { --h0: #fff8df; --h1: #fce59a; --h2: #ebbe2f; --h3: #96690a; --h4: #4a3000; --fond: #fffcf2; }
+[data-cf-theme="light"][data-palette="vert"], [data-cf-theme="light"] .swatches [data-palette="vert"] { --h0: #ebf7ef; --h1: #c3e7d0; --h2: #7cc79a; --h3: #1f8a55; --h4: #063d22; --fond: #f6fbf8; }
+[data-cf-theme="light"][data-palette="turquoise"], [data-cf-theme="light"] .swatches [data-palette="turquoise"] { --h0: #e6f7f7; --h1: #b5e6e5; --h2: #5fc2c1; --h3: #0e7f83; --h4: #04383c; --fond: #f5fbfb; }
+[data-cf-theme="light"][data-palette="bleu"], [data-cf-theme="light"] .swatches [data-palette="bleu"] { --h0: #ecf4ff; --h1: #c5dcfb; --h2: #7fb0f0; --h3: #2468cc; --h4: #08265e; --fond: #f6faff; }
+[data-cf-theme="light"][data-palette="lilas"], [data-cf-theme="light"] .swatches [data-palette="lilas"] { --h0: #f5efff; --h1: #dccbfb; --h2: #ae8cf0; --h3: #7a3fd0; --h4: #360a73; --fond: #faf7ff; }
+[data-cf-theme="light"][data-palette="rose"], [data-cf-theme="light"] .swatches [data-palette="rose"] { --h0: #ffedf5; --h1: #ffc7de; --h2: #fb8ab7; --h3: #de2f7e; --h4: #7a0a45; --fond: #fff6fa; }
+[data-cf-theme="light"][data-palette="graphite"], [data-cf-theme="light"] .swatches [data-palette="graphite"] { --h0: #f1f1f3; --h1: #d4d4d9; --h2: #9c9ca5; --h3: #55555e; --h4: #141417; --fond: #fbfbfc; }

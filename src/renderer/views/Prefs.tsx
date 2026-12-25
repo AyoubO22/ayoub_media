@@ -4,7 +4,8 @@ import type { Kind, Settings, UpdateState } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Field } from "../ui.tsx";
+import { Field, Head } from "../ui.tsx";
+import { PALETTES, paint, palette, type Palette } from "../look.ts";
 
 const LANGS = [["", "Celle du fichier"], ["fre", "Français"], ["eng", "Anglais"], ["jpn", "Japonais"], ["ara", "Arabe"], ["dut", "Néerlandais"]];
 
@@ -22,9 +23,10 @@ export function Prefs() {
   };
   return (
     <div className="page prefs">
-      <h1>Réglages</h1>
+      <Head n="Réglages" unit="" />
       <section>
         <h2>Apparence et lecture</h2>
+        <Swatches />
         <div className="fields">
           <label className="field"><span>Thème</span><select value={settings.theme} onChange={(e) => void save({ theme: e.target.value as Settings["theme"] })}><option value="auto">Comme le Mac</option><option value="dark">Sombre</option><option value="light">Clair</option></select></label>
           <label className="field"><span>Langue audio préférée</span><select value={settings.audioLang} onChange={(e) => void save({ audioLang: e.target.value })}>{LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
@@ -88,6 +90,11 @@ export function Prefs() {
       <Credits />
     </div>
   );
+}
+/** Les palettes de Mensualia. */
+function Swatches() {
+  const [on, set] = useState(palette);
+  return <div className="swatches" role="group" aria-label="Couleur">{(Object.keys(PALETTES) as Palette[]).map((p) => <button key={p} data-palette={p} aria-pressed={p === on} onClick={() => { paint(p); set(p); }}><span aria-hidden="true" />{PALETTES[p]}</button>)}</div>;
 }
 function Playstation() {
   const { psn, run, toast } = useStore();

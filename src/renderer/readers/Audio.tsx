@@ -163,7 +163,6 @@ export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: st
         onError={() => { if (st.current.stream || st.current.retry || !audio.current?.getAttribute("src")) return; st.current.retry = true; void load(st.current.file, st.current.wanted, true); }} />
       {big && (
         <aside className="listen-panel" aria-label="Lecteur audio">
-          {item.cover && <div className="lp-bg" style={{ backgroundImage: `url("${coverUrl(item.cover)}")` }} />}
           <header><button className="icon" aria-label="Réduire le lecteur" onClick={() => setBig(false)}><ChevronDown size={20} /></button><button onClick={() => { setBig(false); openSheet(item.id); }}>Voir la fiche</button></header>
           <div className="lp-main">
             <Cover item={item} />

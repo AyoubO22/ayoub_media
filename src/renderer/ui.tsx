@@ -5,7 +5,6 @@ import { follow, watched } from "../shared/episodes.ts";
 import { bookProgress, kindInfo } from "../shared/kinds.ts";
 import { coverUrl } from "./api.ts";
 import { api } from "./api.ts";
-import { calm } from "./motion.ts";
 import { useStore } from "./store.tsx";
 
 export const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -20,21 +19,18 @@ export function Cover({ item, className = "" }: { item: Pick<Item, "title" | "co
   );
 }
 
-/** Lumière de fond tirée de la pochette ; elle se fond dans la suivante. */
-export function Ambient({ item }: { item?: Pick<Item, "cover" | "title"> }) {
-  const src = item?.cover;
-  return <div className="ambient" aria-hidden="true">{item && <span key={src ?? item.title} style={src ? { backgroundImage: `url("${coverUrl(src)}")` } : { background: `hsl(${hue(item.title)} 40% 40%)` }} />}</div>;
+/** Le grand titre centré : le chiffre en noir, l'unité en gris, une phrase dessous. */
+export function Head({ n, unit, children }: { n: ReactNode; unit: string; children?: ReactNode }) {
+  return <header className="head"><h1>{typeof n === "number" ? n.toLocaleString("fr") : n} <span>{unit}</span></h1>{children && <p>{children}</p>}</header>;
 }
-/** La pochette s'incline sous le pointeur. */
-const tilt = {
-  onPointerMove(e: React.PointerEvent<HTMLElement>) {
-    if (e.pointerType !== "mouse" || calm()) return;
-    const n = e.currentTarget, r = n.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    n.style.setProperty("--ry", `${(x - 0.5) * 16}deg`); n.style.setProperty("--rx", `${(0.5 - y) * 12}deg`);
-    n.style.setProperty("--mx", `${x * 100}%`); n.style.setProperty("--my", `${y * 100}%`);
-  },
-  onPointerLeave(e: React.PointerEvent<HTMLElement>) { for (const k of ["--rx", "--ry"]) e.currentTarget.style.removeProperty(k); },
-};
+/** La pochette en petite tuile arrondie. */
+export function Tile({ item, size = 40 }: { item: Pick<Item, "title" | "cover" | "kind">; size?: number }) {
+  return <span className="tile" style={{ width: size, height: size, borderRadius: size * 0.29 }}><Cover item={item} /></span>;
+}
+/** Une ligne de liste : tuile, titre, petit texte gris, valeur à droite. */
+export function Line({ icon, title, text, onClick, children }: { icon: ReactNode; title: string; text?: string; onClick?(): void; children?: ReactNode }) {
+  return <li><button className="line" onClick={onClick}>{icon}<span><b>{title}</b>{text && <small>{text}</small>}</span>{children}</button></li>;
+}
 
 /** Note sur 5 par demi-étoiles, stockée de 1 à 10. */
 export function Stars({ value = 0, onChange, size = 14 }: { value?: number; onChange?: (v: number | undefined) => void; size?: number }) {
@@ -82,11 +78,11 @@ export function Card({ item, n = 0 }: { item: Item; n?: number }) {
   const behind = sch?.eps.length ? follow(item, sch, Date.now()).behind : 0;
   return (
     <button className="card" style={{ "--n": Math.min(n, 24) } as React.CSSProperties} onClick={() => open(item.id)} onContextMenu={(e) => { e.preventDefault(); void api.cardMenu(item.id); }}>
-      <span className="card-art" data-cover={item.id} {...tilt}>
+      <span className="card-art" data-cover={item.id}>
         <Cover item={item} />
-        {item.favorite && <Heart className="card-fav" size={16} fill="currentColor" aria-label="Favori" />}
-        {item.trophies?.platinum && <span className="card-platine" title="Platine"><Trophy size={13} /><span className="sr">Platine</span></span>}
-        {behind > 0 && <span className="card-new" title={behind > 1 ? `${behind} épisodes sortis à voir` : "1 épisode sorti à voir"}>{behind}<span className="sr"> à voir</span></span>}
+        {item.favorite && <span className="badge card-fav" title="Favori"><Heart size={12} fill="currentColor" aria-label="Favori" /></span>}
+        {item.trophies?.platinum && <span className="badge card-platine" title="Platine"><Trophy size={13} /><span className="sr">Platine</span></span>}
+        {behind > 0 && <span className="badge card-new" title={behind > 1 ? `${behind} épisodes sortis à voir` : "1 épisode sorti à voir"}>{behind}<span className="sr"> à voir</span></span>}
         {p > 0 && p < 1 && item.status !== "termine" && <span className="bar"><i style={{ width: `${p * 100}%` }} /></span>}
       </span>
       <b>{item.title}</b>

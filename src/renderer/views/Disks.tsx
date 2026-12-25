@@ -4,6 +4,7 @@ import type { FoundGroup, Kind, Root } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { api, bridge } from "../api.ts";
 import { useStore } from "../store.tsx";
+import { Head } from "../ui.tsx";
 
 const KindSelect = ({ value, onChange, auto }: { value: string; onChange(v: string): void; auto?: boolean }) => (
   <select aria-label="Type" value={value} onChange={(e) => onChange(e.target.value)}>{auto && <option value="auto">Tous types, à deviner</option>}{KINDS.filter((k) => k.id !== "jeu").map((k) => <option key={k.id} value={k.id}>{k.plural}</option>)}</select>
@@ -35,7 +36,8 @@ export function Disks() {
 
   return (
     <div className="page disks">
-      <header className="head"><h1>Disques et dossiers</h1><button className="primary" disabled={Boolean(scan)} onClick={addRoot}><HardDrive size={16} /> Ajouter un disque ou un dossier</button></header>
+      <Head n="Disques" unit="et dossiers">{roots.length ? "Branche ton disque, l'app retrouve tes fichiers." : ""}</Head>
+      <div className="center"><button className="primary big" disabled={Boolean(scan)} onClick={addRoot}><HardDrive size={16} /> Ajouter un disque ou un dossier</button></div>
       {!roots.length && <p className="lead">Choisis ton disque dur externe ou un dossier. L'app lit les noms de fichiers, regroupe les épisodes et les tomes, puis te montre ce qu'elle a trouvé avant d'ajouter quoi que ce soit. Tes fichiers ne sont ni déplacés ni copiés.</p>}
       <ul className="roots">{roots.map((r) => (
         <li key={r.path}>

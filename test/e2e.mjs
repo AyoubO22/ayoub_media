@@ -509,6 +509,26 @@ try {
     await page.getByLabel("Rechercher dans ma bibliothèque").fill("lina"); await page.locator(".card", { hasText: "La Traversée" }).waitFor();
     await page.evaluate(() => { document.documentElement.dataset.cfTheme = "light"; }); await nav("Films"); await page.getByRole("button", { name: "Cover Flow" }).click(); await page.waitForTimeout(900); await shot("15-clair");
   });
+  await step("journal, bulles et couleurs", async () => {
+    await page.evaluate(() => { document.documentElement.dataset.cfTheme = "dark"; });
+    await nav("Journal");
+    const day = page.locator(".calendar > .sheet .day.full"); await day.first().waitFor();
+    await day.first().click(); await page.locator(".left .line", { hasText: "La Traversée" }).waitFor();
+    const month = () => page.locator(".calendar > .sheet h2").innerText(), now = await month();
+    await page.getByRole("button", { name: "Mois précédent" }).click(); await page.locator(".leaf").waitFor({ state: "detached" });
+    await until("page tournée", async () => (await month()) !== now);
+    await page.getByRole("button", { name: "Revenir à aujourd'hui" }).click(); await until("mois en cours", async () => (await month()) === now && !(await page.locator(".leaf").count()));
+    // l'onde est dessinée, et le curseur trouve la semaine
+    assert.ok(await page.locator(".wave").evaluate((c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0)));
+    await page.locator(".wave").hover(); await page.locator(".head p", { hasText: "La Traversée" }).waitFor();
+    await nav("Statistiques"); await until("bulles", async () => (await page.locator(".bubble").count()) >= 3); await page.waitForTimeout(700);
+    const clash = await page.locator(".bubble").evaluateAll((l) => l.map((b) => b.getBoundingClientRect()).some((a, i, all) => all.slice(i + 1).some((b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2 - 1)));
+    assert.equal(clash, false, "des bulles se chevauchent");
+    await page.locator(".bubble", { hasText: "Mangas" }).click(); await page.locator("h1", { hasText: /mangas?$/ }).waitFor();
+    await nav("Réglages"); const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--h4").trim()), red = await ink();
+    await page.getByRole("button", { name: "Bleu", exact: true }).click(); assert.notEqual(await ink(), red);
+    assert.equal(await page.evaluate(() => localStorage.getItem("palette")), "bleu"); await page.getByRole("button", { name: "Rouge", exact: true }).click();
+  });
   await step("cover flow : une fiche ajoutée ou déplacée reste visible", async () => {
     await nav("Jeux"); await page.getByRole("button", { name: "Cover Flow" }).click();
     const seen = () => page.evaluate(() => [...document.querySelectorAll(".cf-card")].map((c) => ({ t: c.getAttribute("aria-label"), v: getComputedStyle(c).visibility, o: Number(c.style.opacity) })));

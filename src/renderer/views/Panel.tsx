@@ -6,7 +6,7 @@ import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Ambient, Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
+import { Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
@@ -20,7 +20,7 @@ export function Panel() {
     return () => window.removeEventListener("keydown", esc);
   }, [Boolean(item)]);
   if (!item) return null;
-  return <aside className="panel" key={item.id} aria-label={`Fiche de ${item.title}`}><Ambient item={item} /><Sheet item={item} /></aside>;
+  return <aside className="panel" key={item.id} aria-label={`Fiche de ${item.title}`}><Sheet item={item} /></aside>;
 }
 
 function Sheet({ item }: { item: Item }) {
@@ -60,7 +60,7 @@ function Sheet({ item }: { item: Item }) {
           </div>
         </div>
 
-        <div className="chips" role="group" aria-label="Statut">{STATUSES.map((s: Status) => <button key={s} aria-pressed={item.status === s} onClick={() => set({ status: s })}>{statusLabel(item.kind, s)}</button>)}</div>
+        <div className="chips statut" role="group" aria-label="Statut">{STATUSES.map((s: Status) => <button key={s} aria-pressed={item.status === s} onClick={() => set({ status: s })}>{statusLabel(item.kind, s)}</button>)}</div>
 
         <div className="fields">
           <Field label="Commencé le" type="date" value={item.startedAt ?? ""} onSave={(v) => set({ startedAt: v || undefined })} />

@@ -580,9 +580,8 @@ async function handle(req: Request): Promise<Response> {
 // ---------- fenêtre ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 880, minWidth: 900, minHeight: 600, show: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 },
-    // sur Mac, la barre latérale laisse deviner ce qu'il y a derrière la fenêtre
-    ...(process.platform === "darwin" ? { vibrancy: "sidebar" as const, visualEffectState: "followWindow" as const, backgroundColor: "#00000000" } : { backgroundColor: "#111214" }),
+    width: 1360, height: 880, minWidth: 900, minHeight: 600, show: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 33, y: 29 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#0e0e10" : "#fdfdfd",
     webPreferences: { preload: path.join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once("ready-to-show", () => win?.show());
