@@ -15,6 +15,7 @@ import { readImport, steamLibrary, type Entry } from "./importers.ts";
 import { epubPdf } from "./epubpdf.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
+import { Updater } from "./update.ts";
 import { Releases } from "./releases.ts";
 import { rankOf } from "../shared/episodes.ts";
 import type { BookText } from "../shared/sync.ts";
@@ -42,7 +43,7 @@ let settings: Settings;
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre",
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", updateKey: "",
   };
   let saved = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -93,6 +94,13 @@ async function filePath(itemId: string, fileId: string): Promise<string> {
   }
   return f.path;
 }
+
+const updater = new Updater({
+  dir: path.join(app.getPath("userData"), "maj"), version: app.getVersion(), exe: app.getPath("exe"), packaged: app.isPackaged,
+  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ,
+});
+let reopen = false;
+app.on("will-quit", () => updater.install(reopen));
 
 const releases = new Releases({
   file: path.join(app.getPath("userData"), "episodes.json"), items: () => lib.items.values(), settings: () => settings, send: (s) => send("episodes", s),
@@ -259,6 +267,9 @@ const api = {
     void coverFromFile(id);
     return files.length;
   },
+  updateState: () => updater.state,
+  updateCheck: () => updater.check(),
+  updateNow() { reopen = true; app.quit(); },
   badge(n: number) { app.setBadgeCount(Math.max(0, Math.floor(n))); },
   /** Menu du clic droit, celui du système. */
   cardMenu(id: string) {
@@ -566,6 +577,8 @@ void app.whenReady().then(async () => {
   // une pochette qui n'était pas arrivée : nouvel essai à chaque lancement
   setTimeout(() => { const l = [...(lib?.items.values() ?? [])].filter((i) => i.source && !i.cover).map((i) => ({ id: i.id })); if (l.length) void enrich(l); }, 3000);
   setInterval(watch, 5 * 60_000);
+  const fresh = () => void updater.check().catch((e) => console.error("[maj]", (e as Error).message));
+  void updater.start().then(() => { setTimeout(fresh, 5000); setInterval(fresh, 3 * 3_600_000); }, (e) => console.error("[maj]", (e as Error).message));
   let before = "";
   setInterval(() => {
     const r = rootsOnline();

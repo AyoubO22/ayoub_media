@@ -21,7 +21,7 @@ const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2, musique: Disc3 };
 
 function Side() {
-  const { view, go, items, query, setQuery, enrich, voice, byId } = useStore();
+  const { view, go, items, query, setQuery, enrich, voice, byId, update, run } = useStore();
   const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}>{view === v && !query && <span className="pill" />}<Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
   return (
     <nav className="side" aria-label="Navigation">
@@ -35,6 +35,7 @@ function Side() {
       {link("stats", "Statistiques", BarChart3)}
       {link("disques", "Disques", HardDrive)}
       {link("reglages", "Réglages", Gear)}
+      {update?.step === "prete" && <button className="maj" onClick={() => void run(api.updateNow())}><b>Mise à jour prête</b><small>{update.message ? "macOS l'a bloquée, voir les Réglages" : "Redémarrer pour l'installer"}</small></button>}
       {voice && <div className="enrich" role="status"><small>{voice.state.phase === "modele" ? "Modèle vocal" : "Analyse de la voix"}, {Math.floor(voice.state.part * 100)} %</small><b>{byId.get(voice.item)?.title}</b><span className="bar"><i style={{ width: `${voice.state.part * 100}%` }} /></span></div>}
       {enrich && <div className="enrich" role="status"><small>Fiche {enrich.done + 1} sur {enrich.total}</small><b>{enrich.title}</b><span className="bar"><i style={{ width: `${(enrich.done / enrich.total) * 100}%` }} /></span></div>}
     </nav>

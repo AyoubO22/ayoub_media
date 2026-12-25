@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Item, Kind, Root, Settings } from "../shared/types.ts";
+import type { Item, Kind, Root, Settings, UpdateState } from "../shared/types.ts";
 import { readerFor } from "../shared/kinds.ts";
 import { hasEpisodes, type Schedule, type Schedules } from "../shared/episodes.ts";
 import type { SyncState } from "../shared/sync.ts";
@@ -19,6 +19,7 @@ interface Store {
   voice: { item: string; state: SyncState } | null;
   /** calendrier des épisodes d'une série ou d'un anime */
   schedule(i: Item): Schedule | undefined;
+  update: UpdateState | null;
   adding: Kind | null; add(k: Kind | null): void;
   toast(msg: string, bad?: boolean): void;
   /** lance une action et affiche son erreur éventuelle */
@@ -43,6 +44,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [listening, listen] = useState<Store["listening"]>(null);
   const [voice, setVoice] = useState<Store["voice"]>(null);
   const [episodes, setEpisodes] = useState<Schedules>({});
+  const [update, setUpdate] = useState<UpdateState | null>(null);
   const itemsRef = useRef(byId);
   itemsRef.current = byId;
   const [adding, add] = useState<Kind | null>(null);
@@ -84,6 +86,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refresh();
+    void api.updateState().then(setUpdate);
     return bridge.on((name, d) => {
       if (name === "items") setById((m) => {
         const next = new Map(m);
@@ -92,6 +95,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return next;
       });
       if (name === "roots") setRoots(d);
+      if (name === "update") setUpdate(d);
       if (name === "enrich") setEnrich(d);
       if (name === "episodes") setEpisodes({ ...d });
       if (name === "news") toast(`${d.title} : ${d.body}`);
@@ -125,7 +129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const items = useMemo(() => [...byId.values()], [byId]);
   if (!data) return null;
   return (
-    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, schedule, adding, add, toast, run, save, refresh }}>
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, schedule, update, adding, add, toast, run, save, refresh }}>
       {children}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
     </Ctx.Provider>

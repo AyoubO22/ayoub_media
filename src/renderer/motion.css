@@ -66,3 +66,6 @@ main > .drag { z-index: 5; right: 0; height: 30px; }
 ::view-transition-old(lecteur):only-child { animation: leave .3s var(--soft) both; } @keyframes leave { to { transform: scale(.94); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass: var(--side); } .mac .side { background: var(--side); } .mg-bar .glass, .glass { background: #1b1c20; } }
+
+/* ---- mise à jour ---- */
+.side > .maj { display: grid; gap: 1px; height: auto; margin-top: 12px; padding: 9px 11px; text-align: left; border-radius: 11px; background: color-mix(in srgb, var(--accent) 16%, transparent); animation: rise .5s var(--spring); } .side > .maj:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); } .maj small { color: var(--dim); white-space: normal; }

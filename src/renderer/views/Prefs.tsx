@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
-import type { Kind, Settings } from "../../shared/types.ts";
+import type { Kind, Settings, UpdateState } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
@@ -9,10 +9,10 @@ import { Field } from "../ui.tsx";
 const LANGS = [["", "Celle du fichier"], ["fre", "Français"], ["eng", "Anglais"], ["jpn", "Japonais"], ["ara", "Arabe"], ["dut", "Néerlandais"]];
 
 export function Prefs() {
-  const { settings, save, run, toast, broken, refresh } = useStore();
+  const { settings, save, run, toast, broken, refresh, update } = useStore();
   const [kind, setKind] = useState<Kind>("jeu");
   const [busy, setBusy] = useState(false);
-  const key = (k: keyof Settings, label: string, placeholder = "") => <Field label={label} type={k === "steamUser" || k === "igdbId" ? "text" : "password"} value={settings[k] as string} placeholder={placeholder} onSave={(v) => void run(save({ [k]: v.trim() }))} />;
+  const key = (k: keyof Settings, label: string, placeholder = "") => <Field label={label} type={k === "steamUser" || k === "igdbId" ? "text" : "password"} value={settings[k] as string} placeholder={placeholder} onSave={(v) => void run(save({ [k]: v.trim() }).then(() => { if (k === "updateKey" && v.trim()) void run(api.updateCheck()); }))} />;
   const site = (url: string, label: string) => <button className="link" onClick={() => void run(api.openUrl(url))}>{label} <ExternalLink size={12} /></button>;
   const importing = async (p: Promise<{ source: string; added: number; updated: number; skipped: number } | null>) => {
     setBusy(true);
@@ -64,6 +64,27 @@ export function Prefs() {
         </div>
         {broken.length > 0 && <div className="error"><p>{broken.length} fiches illisibles, laissées telles quelles :</p><ul>{broken.map((b) => <li key={b.file}><code>{b.file}</code> ({b.why})</li>)}</ul></div>}
       </section>
+      <section>
+        <h2>Mises à jour</h2>
+        <p>L'app cherche les nouvelles versions toute seule et les installe quand tu la quittes. Il lui faut une clé GitHub, à coller une seule fois. Elle permet seulement de lire les versions fabriquées.</p>
+        <p>{site("https://github.com/settings/personal-access-tokens/new?name=Mises+a+jour+Mac&expires_in=366&actions=read", "Créer la clé sur GitHub")}</p>
+        <p className="hint">« Repository access » : choisis « Only select repositories », puis ayoub_media. « Permissions » : « Actions » en « Read-only ». Clique sur « Generate token » et colle la clé ici.</p>
+        <div className="fields">{key("updateKey", "Clé GitHub", "github_pat_…")}</div>
+        <div className="row">
+          {update?.step === "prete" ? <button className="primary" onClick={() => void run(api.updateNow())}>Redémarrer et installer</button>
+            : <button disabled={!settings.updateKey || !update || ["cherche", "telecharge", "impossible"].includes(update.step)} onClick={() => void run(api.updateCheck())}>Chercher maintenant</button>}
+          <span role="status" className={update?.step === "erreur" ? "error" : ""}>{update && updateText(update, Boolean(settings.updateKey))}</span>
+        </div>
+      </section>
     </div>
   );
 }
+const updateText = (u: UpdateState, key: boolean) => {
+  const mine = `Version ${u.current}`;
+  if (u.step === "prete") return u.message ?? `Version ${u.version} prête. Elle s'installera quand tu quitteras l'app.`;
+  if (u.step === "telecharge") return `Téléchargement de la version ${u.version} : ${u.pct ?? 0} %`;
+  if (u.step === "cherche") return "Recherche…";
+  if (u.step === "ajour") return `${mine}, à jour.`;
+  if (u.message) return u.message;
+  return key ? mine : `${mine}. Mises à jour en attente de la clé.`;
+};

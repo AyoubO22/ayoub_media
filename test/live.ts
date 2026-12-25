@@ -1,4 +1,7 @@
 // Interroge les vrais catalogues (réseau nécessaire) : node test/live.ts
+import os from "node:os";
+import path from "node:path";
+import { download, findUpdate } from "../src/main/update.ts";
 import { bestMatch, details, search } from "../src/main/catalogs.ts";
 import { getImage } from "../src/main/http.ts";
 import { imageExt } from "../src/main/library.ts";
@@ -40,3 +43,11 @@ for (const q of ["Ninho", "Kalash Criminel Sale Sonorité", "cheb khaled aicha",
     console.log(`${l.length >= 5 ? "ok" : "KO"}  musique « ${q} » : ${l.slice(0, 4).map((r) => `${r.title}, ${r.creator} (${r.format})`).join(" ; ")} | ${by}`);
   } catch (e) { process.exitCode = 1; console.log(`KO  musique « ${q} » : ${(e as Error).message}`); }
 }
+
+// la vraie liste des versions sur GitHub, puis un vrai téléchargement
+if (process.env.GH_CLE) try {
+  const o = await findUpdate(process.env.GH_CLE, 0, "arm64");
+  if (!o) throw new Error("aucune version");
+  await download(o, process.env.GH_CLE, path.join(os.tmpdir(), "version.zip"), () => {});
+  console.log(`ok  mise à jour : ${o.version}, ${Math.round(o.size / 1e6)} Mo, empreinte juste`);
+} catch (e) { process.exitCode = 1; console.log(`KO  mise à jour : ${(e as Error).message}`); }

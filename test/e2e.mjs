@@ -500,6 +500,14 @@ try {
     await page.evaluate((x) => window.bridge.call("remove", [x]), id);
     await until("retirée", async () => { const l = await seen(); return l.length === 1 && l[0].v === "visible"; });
   });
+  await step("mises à jour : réglages et bouton", async () => {
+    await nav("Réglages"); await page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("event", "update", { current: "1.0.1", step: "prete", version: "1.0.2" }));
+    await page.locator(".maj").waitFor(); await page.getByRole("button", { name: "Redémarrer et installer" }).waitFor();
+    await page.getByText("Version 1.0.2 prête").waitFor(); await page.waitForTimeout(600); await shot("17-reglages-maj");
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("event", "update", { current: "1.0.1", step: "ajour" }));
+    await page.locator(".maj").waitFor({ state: "detached" });
+  });
   await step("fichiers lâchés, menu du clic droit", async () => {
     await mkdir(path.join(tmp, "Lâchés"));
     await writeFile(path.join(tmp, "Lâchés/Vagues T01.cbz"), await readFile(path.join(disk, "Mangas/Sora T01.cbz")));

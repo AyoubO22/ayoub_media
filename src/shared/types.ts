@@ -98,6 +98,15 @@ export interface Settings {
   steamUser: string;
   audioLang: string;
   subLang: string;
+  /** clé GitHub en lecture seule, pour les mises à jour */
+  updateKey: string;
+}
+export interface UpdateState {
+  current: string;
+  step: "attente" | "cle" | "cherche" | "ajour" | "telecharge" | "prete" | "erreur" | "impossible";
+  version?: string;
+  pct?: number;
+  message?: string;
 }
 
 export interface FoundFile { path: string; label: string; season?: number; episode?: number }

@@ -1,0 +1,137 @@
+// Mises à jour automatiques. Le système d'Apple (Squirrel) exige un compte développeur payant ;
+// ici l'app prend la dernière version dont tous les essais ont réussi sur GitHub, la vérifie et se remplace en se fermant.
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createWriteStream, existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+import type { UpdateState } from "../shared/types.ts";
+
+const sh = promisify(execFile);
+const REPO = "https://api.github.com/repos/ayoubo22/ayoub_media";
+const APP = "Ayoub Media.app", ID = "com.ayoubo22.ayoubmedia";
+export interface Offer { n: number; version: string; url: string; sha256: string; size: number }
+
+/** Les versions sont « 1.0.N », N étant le numéro de fabrication sur GitHub. */
+export const buildNumber = (v: string) => Number(v.match(/^1\.0\.(\d+)$/)?.[1] ?? 0);
+
+async function ask(url: string, key: string) {
+  const r = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: "application/vnd.github+json", "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  if (r.status === 401) throw new Error("GitHub refuse la clé : elle est fausse ou périmée. Crée-en une nouvelle.");
+  if (r.status === 403 || r.status === 404) throw new Error("La clé ne donne pas accès aux versions de l'app. Vérifie le dépôt choisi et le droit « Actions ».");
+  if (!r.ok) throw new Error(`GitHub a répondu ${r.status}. Nouvel essai plus tard.`);
+  return r.json() as Promise<any>;
+}
+/** La plus récente fabrication réussie, si elle est plus récente que `mine`. */
+export async function findUpdate(key: string, mine: number, arch: string, base = REPO): Promise<Offer | null> {
+  const name = arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel";
+  const { workflow_runs: runs } = await ask(`${base}/actions/workflows/mac.yml/runs?status=success&per_page=20`, key);
+  // jamais une copie du dépôt faite par quelqu'un d'autre
+  const own = runs.filter((r: any) => r.conclusion === "success" && r.run_number > mine && r.head_repository?.id === r.repository?.id).sort((a: any, b: any) => b.run_number - a.run_number);
+  for (const r of own) {
+    const { artifacts } = await ask(`${base}/actions/runs/${r.id}/artifacts?per_page=30`, key);
+    const a = artifacts.find((x: any) => x.name === name && !x.expired && /^sha256:[0-9a-f]{64}$/.test(x.digest ?? ""));
+    if (a) return { n: r.run_number, version: `1.0.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
+  }
+  return null;
+}
+/** Télécharge et compare l'empreinte. GitHub renvoie vers un autre serveur, qui ne doit pas recevoir la clé. */
+export async function download(o: Offer, key: string, file: string, progress: (part: number) => void) {
+  const first = await fetch(o.url, { redirect: "manual", headers: { authorization: `Bearer ${key}`, "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  await first.body?.cancel();
+  const to = first.headers.get("location");
+  if (!to) throw new Error(`Téléchargement refusé par GitHub (${first.status}).`);
+  const r = await fetch(new URL(to, o.url), { signal: AbortSignal.timeout(30 * 60_000) });
+  if (!r.ok || !r.body) throw new Error(`Téléchargement interrompu (${r.status}).`);
+  const hash = createHash("sha256");
+  let got = 0;
+  await pipeline(Readable.fromWeb(r.body as any), async function* (src) { for await (const c of src) { hash.update(c); got += c.length; progress(Math.min(1, got / o.size)); yield c; } }, createWriteStream(file));
+  if (hash.digest("hex") !== o.sha256) throw new Error("Le fichier téléchargé est abîmé. Nouvel essai plus tard.");
+}
+
+/** Attend la fermeture de l'app, échange les deux versions, et remet l'ancienne si quelque chose coince. */
+export const SWAP = `pid=$1; new=$2; app=$3; old=$4; fail=$5; again=$6
+i=0; while kill -0 "$pid" 2>/dev/null; do i=$((i+1)); [ $i -gt 300 ] && exit 0; sleep 0.2; done
+rm -rf "$old"
+if mv "$app" "$old" 2>"$fail"; then
+  if mv "$new" "$app" 2>"$fail"; then rm -f "$fail"; else rm -rf "$app"; mv "$old" "$app"; fi
+fi
+[ "$again" = 1 ] && open "$app"
+exit 0`;
+
+export class Updater {
+  state: UpdateState;
+  private ready = "";
+  private busy = false;
+  private o: { dir: string; version: string; exe: string; packaged: boolean; key(): string; send(s: UpdateState): void; base?: string };
+  constructor(o: Updater["o"]) { this.o = o; this.state = { current: o.version, step: "attente" }; }
+  private set(s: Omit<UpdateState, "current">) { this.state = { current: this.o.version, ...s }; this.o.send(this.state); }
+  private get bundle() { return path.resolve(this.o.exe, "../../.."); }
+  private get fail() { return path.join(this.o.dir, "echec.txt"); }
+
+  /** Au lancement : reprendre une version déjà téléchargée, ranger le reste. */
+  async start() {
+    if (!this.o.packaged || process.platform !== "darwin") { this.set({ step: "impossible", message: "Les mises à jour marchent dans l'app installée sur Mac." }); return; }
+    await mkdir(this.o.dir, { recursive: true });
+    const failed = await readFile(this.fail, "utf8").catch(() => "");
+    const mine = buildNumber(this.o.version);
+    for (const n of await readdir(this.o.dir)) {
+      if (buildNumber(n) > mine && existsSync(path.join(this.o.dir, n, APP))) { if (buildNumber(n) > buildNumber(this.ready)) this.ready = n; } else await rm(path.join(this.o.dir, n), { recursive: true, force: true });
+    }
+    if (this.ready) this.set({ step: "prete", version: this.ready, message: failed ? "macOS a empêché le remplacement. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis redémarre l'app." : undefined });
+  }
+  async check() {
+    if (this.busy || this.state.step === "impossible") return this.state;
+    const key = this.o.key();
+    if (!key) { if (!this.ready) this.set({ step: "cle" }); return this.state; }
+    if (!/^\/(Applications|Users)\//.test(this.bundle) && !this.o.base) { this.set({ step: "erreur", message: "Glisse d'abord l'app dans le dossier Applications." }); return this.state; }
+    this.busy = true;
+    let work = "";
+    try {
+      if (!this.ready) this.set({ step: "cherche" });
+      const offer = await findUpdate(key, Math.max(buildNumber(this.o.version), buildNumber(this.ready)), process.arch, this.o.base);
+      if (!offer) { if (!this.ready) this.set({ step: "ajour" }); return this.state; }
+      work = await mkdtemp(path.join(this.o.dir, "encours-"));
+      const zip = path.join(work, "version.zip");
+      let shown = -1;
+      await download(offer, key, zip, (p) => { const pct = Math.floor(p * 100); if (pct !== shown) { shown = pct; this.set({ step: "telecharge", version: offer.version, pct }); } });
+      await this.unpack(zip, work, offer.version);
+      const old = this.ready;
+      await mkdir(path.join(this.o.dir, offer.version), { recursive: true });
+      await rename(path.join(work, APP), path.join(this.o.dir, offer.version, APP));
+      this.ready = offer.version;
+      if (old) await rm(path.join(this.o.dir, old), { recursive: true, force: true });
+      this.set({ step: "prete", version: offer.version });
+    } catch (e) {
+      const offline = e instanceof TypeError || (e as Error).name === "TimeoutError";
+      const message = offline ? "GitHub ne répond pas. Nouvel essai plus tard." : (e as Error).message;
+      console.error("[maj]", message);
+      this.set(this.ready ? { step: "prete", version: this.ready } : { step: "erreur", message });
+    } finally {
+      this.busy = false;
+      if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
+    }
+    return this.state;
+  }
+  private async unpack(zip: string, work: string, version: string) {
+    await sh("/usr/bin/ditto", ["-x", "-k", zip, path.join(work, "zip")]);
+    const dmg = (await readdir(path.join(work, "zip"))).find((n) => n.endsWith(".dmg"));
+    if (!dmg) throw new Error("Cette version ne contient pas l'app.");
+    const mount = path.join(work, "disque"), app = path.join(work, APP);
+    await mkdir(mount);
+    await sh("/usr/bin/hdiutil", ["attach", path.join(work, "zip", dmg), "-nobrowse", "-readonly", "-mountpoint", mount]);
+    try { await sh("/usr/bin/ditto", [path.join(mount, APP), app]); } finally { await sh("/usr/bin/hdiutil", ["detach", mount, "-force"]).catch((e) => console.error("[maj]", (e as Error).message)); }
+    await sh("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+    const read = async (k: string) => (await sh("/usr/bin/plutil", ["-extract", k, "raw", path.join(app, "Contents/Info.plist")])).stdout.trim();
+    if ((await read("CFBundleIdentifier")) !== ID || (await read("CFBundleShortVersionString")) !== version) throw new Error("Cette version n'est pas celle attendue, elle n'a pas été installée.");
+  }
+  /** À appeler quand l'app se ferme ; `again` la rouvre ensuite. */
+  install(again: boolean) {
+    if (!this.ready) return;
+    spawn("/bin/sh", ["-c", SWAP, "maj", String(process.pid), path.join(this.o.dir, this.ready, APP), this.bundle, path.join(this.o.dir, "ancienne.app"), this.fail, again ? "1" : "0"], { detached: true, stdio: "ignore" }).unref();
+    this.ready = "";
+  }
+}
