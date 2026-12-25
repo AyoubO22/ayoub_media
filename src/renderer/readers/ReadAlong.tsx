@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import ePub, { type Book, type Contents, type Rendition } from "epubjs";
+import ePub, { type Book } from "epubjs";
 import { Headphones, LocateFixed, Sparkles } from "lucide-react";
 import type { Item, MediaFile } from "../../shared/types.ts";
 import type { BookText, Seg, SyncData, SyncState } from "../../shared/sync.ts";
 import { api, bridge, fileUrl } from "../api.ts";
 import { player } from "../player.ts";
 import { useStore } from "../store.tsx";
+import type { BookView, Shown, Target } from "./bookview.ts";
 import { pointAt, sentencesOf, type Sentence } from "./sentences.ts";
 
 type At = Seg & { section: number };
@@ -29,7 +30,7 @@ async function bookText(item: string, file: string): Promise<BookText> {
   } finally { b.destroy(); }
 }
 
-export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item; file: MediaFile; box: RefObject<HTMLDivElement | null>; book: RefObject<Book | null>; rend: RefObject<Rendition | null>; jump(target: string): Promise<unknown> }) {
+export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item; file: MediaFile; box: RefObject<HTMLDivElement | null>; book: RefObject<Book | null>; rend: RefObject<BookView | null>; /** `c` et `r` : le passage est déjà affiché, on peut y glisser */ jump(target: Target, c?: Shown, r?: Range): Promise<unknown> }) {
   const { listening, listen, run, toast } = useStore();
   const [state, setState] = useState<SyncState | null>(null);
   const [data, setData] = useState<SyncData | null>(null);
@@ -65,14 +66,13 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
     byAudio.current = m;
   }, [data]);
 
-  // à la fermeture, le livre est détruit avant ce composant
-  const shown = (): Contents[] => { try { return ((rend.current?.getContents() as unknown as Contents[] | undefined) ?? []).filter((c) => c?.window); } catch { return []; } };
-  const sentences = (c: Contents) => {
+  const shown = (): Shown[] => (rend.current?.getContents() ?? []).filter((c) => c.window.frameElement);
+  const sentences = (c: Shown) => {
     let l = cut.current.get(c.document);
     if (!l) cut.current.set(c.document, (l = sentencesOf(c.document, book.current?.packaging.metadata.language ?? "")));
     return l;
   };
-  const rangeOf = (c: Contents, s: Seg): Range | null => {
+  const rangeOf = (c: Shown, s: Seg): Range | null => {
     const doc = c.document, r = doc.createRange();
     if (s.id !== undefined) { const el = doc.getElementById(s.id); if (!el) return null; r.selectNodeContents(el); return r; }
     const l = sentences(c), x = l[s.i!];
@@ -82,12 +82,13 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
     r.setEnd(...x.end);
     return r;
   };
-  const visible = (c: Contents, r: Range) => {
+  /** `low` : jusqu'où dans la page, 1 pour tout en bas. */
+  const visible = (c: Shown, r: Range, low = 1) => {
     const f = (c.window.frameElement as HTMLElement).getBoundingClientRect(), b = box.current!.getBoundingClientRect(), q = r.getBoundingClientRect();
     const x = f.left + q.left + q.width / 2, y = f.top + q.top + q.height / 2;
-    return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
+    return x >= b.left && x <= b.right && y >= b.top && y <= b.top + b.height * low;
   };
-  const paint = (now: Range | null, on?: Contents) => {
+  const paint = (now: Range | null, on?: Shown) => {
     for (const c of shown()) {
       const w = c.window as unknown as { CSS: { highlights: Map<string, unknown> }; Highlight: new (r: Range) => unknown };
       if (now && c === on) w.CSS.highlights.set(NAME, new w.Highlight(now)); else w.CSS.highlights.delete(NAME);
@@ -116,10 +117,10 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
       if (!st.follow || Date.now() < st.turning) return;
       if (c && !r) return;
       const here = r && pointAt(r, (t - s.s) / Math.max(0.2, s.e - s.s));
-      if (c && here && visible(c, here)) return;
+      if (c && here && visible(c, here, 0.78)) return;
       st.turning = Date.now() + 1500; // laisser la page arriver avant de juger de nouveau
       try {
-        await jump(c && here ? c.cfiFromRange(here) : (s.section as unknown as string));
+        await (c && here ? jump(c.cfiFromRange(here), c, here) : jump(s.section));
       } catch { /* section illisible : on attend la suivante */ }
       st.turning = Date.now() + 150;
     };
@@ -149,14 +150,9 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
   wire.current = { go, active };
 
   /** À brancher sur chaque rendu du livre. */
-  const attach = (r: Rendition) => {
-    r.hooks.content.register((c: Contents) => {
-      const st = c.document.createElement("style");
-      st.textContent = `::highlight(${NAME}) { background-color: rgb(255 184 64 / .42); }`;
-      c.document.head.append(st);
-    });
-    r.on("click", (e: MouseEvent, c: Contents) => {
-      if (!wire.current.active || (e.target as Element).closest?.("a[href]") || !c.window.getSelection()?.isCollapsed) return;
+  const attach = (r: BookView) => {
+    r.onClick((e, c) => {
+      if (!wire.current.active || !c.window.getSelection()?.isCollapsed) return;
       const p = (c.document as Document & { caretPositionFromPoint(x: number, y: number): { offsetNode: Node; offset: number } | null }).caretPositionFromPoint(e.clientX, e.clientY);
       if (!p) return;
       const hit = dataRef.current?.sections[c.sectionIndex]?.find((s) => rangeRef.current(c, s)?.isPointInRange(p.offsetNode, p.offset));

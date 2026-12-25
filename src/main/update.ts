@@ -4,6 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rename } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -69,10 +70,13 @@ export class Updater {
   state: UpdateState;
   private ready = "";
   private busy = false;
-  private o: { dir: string; version: string; exe: string; packaged: boolean; key(): string; send(s: UpdateState): void; base?: string };
+  private o: { dir: string; version: string; exe: string; packaged: boolean; key(): string; send(s: UpdateState): void; base?: string; /** dossiers où l'app peut être rangée */ homes?: string[] };
   constructor(o: Updater["o"]) { this.o = o; this.state = { current: o.version, step: "attente" }; }
   private set(s: Omit<UpdateState, "current">) { this.state = { current: this.o.version, ...s }; this.o.send(this.state); }
   private get bundle() { return path.resolve(this.o.exe, "../../.."); }
+  private get homes() { return this.o.homes ?? ["/Applications", path.join(os.homedir(), "Applications")]; }
+  /** macOS lance une app téléchargée depuis une copie cachée, en lecture seule, même si elle est bien rangée dans Applications. */
+  private get misplaced() { return this.bundle.includes("/AppTranslocation/") || (this.o.homes ? !this.homes.some((h) => this.bundle.startsWith(`${h}/`)) : !/^\/(Applications|Users)\//.test(this.bundle)); }
   private get fail() { return path.join(this.o.dir, "echec.txt"); }
 
   /** Au lancement : reprendre une version déjà téléchargée, ranger le reste. */
@@ -90,7 +94,7 @@ export class Updater {
     if (this.busy || this.state.step === "impossible") return this.state;
     const key = this.o.key();
     if (!key) { if (!this.ready) this.set({ step: "cle" }); return this.state; }
-    if (!/^\/(Applications|Users)\//.test(this.bundle) && !this.o.base) { this.set({ step: "erreur", message: "Glisse d'abord l'app dans le dossier Applications." }); return this.state; }
+    if (this.misplaced) { this.set({ step: "erreur", misplaced: true, message: "L'app tourne depuis une copie temporaire (l'image disque, ou une copie faite par macOS), où elle ne peut pas se mettre à jour." }); return this.state; }
     this.busy = true;
     let work = "";
     try {
@@ -118,6 +122,21 @@ export class Updater {
       if (work) await wipe(work);
     }
     return this.state;
+  }
+  /** Lève l'isolement de l'app rangée dans Applications (en l'y copiant si besoin), puis la rouvre de là. À suivre d'une fermeture. */
+  async settle() {
+    if (!this.misplaced) return;
+    const info = (app: string, k: string) => sh("/usr/bin/plutil", ["-extract", k, "raw", path.join(app, "Contents/Info.plist")]).then((r) => r.stdout.trim(), () => "");
+    let home = "";
+    for (const h of this.homes) if (!home && (await info(path.join(h, APP), "CFBundleIdentifier")) === ID) home = path.join(h, APP);
+    if (home && buildNumber(await info(home, "CFBundleShortVersionString")) < buildNumber(this.o.version)) throw new Error("Une version plus ancienne est dans Applications. Glisse celle-ci à sa place et choisis « Remplacer ».");
+    if (!home) {
+      home = path.join(this.homes[0], APP);
+      if (existsSync(home)) throw new Error("Une autre app porte déjà ce nom dans Applications.");
+      await sh("/usr/bin/ditto", [this.bundle, home]);
+    }
+    try { await sh("/usr/bin/xattr", ["-dr", "com.apple.quarantine", home]); } catch (e) { console.error("[maj]", (e as Error).message); throw new Error("macOS a refusé. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis réessaie."); }
+    spawn("/bin/sh", ["-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"', "maj", String(process.pid), home], { detached: true, stdio: "ignore" }).unref();
   }
   private async unpack(zip: string, work: string, version: string) {
     await sh("/usr/bin/ditto", ["-x", "-k", zip, path.join(work, "zip")]);

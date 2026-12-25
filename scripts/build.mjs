@@ -4,10 +4,9 @@ import { build } from "esbuild";
 import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { prepareFolio } from "./folio.mjs";
 
 await rm("out", { recursive: true, force: true });
-const common = { bundle: true, platform: "node", target: "node22", external: ["electron", "ffmpeg-static", "node-unrar-js", "yauzl", "pdf-lib"], logLevel: "warning" };
+const common = { bundle: true, platform: "node", target: "node22", external: ["electron", "ffmpeg-static", "node-unrar-js", "yauzl"], logLevel: "warning" };
 await Promise.all([
   build({ ...common, entryPoints: ["src/main/main.ts"], outfile: "out/main/main.js", format: "esm" }),
   build({ ...common, entryPoints: ["src/main/voix.ts"], outfile: "out/main/voix.cjs", format: "cjs" }),
@@ -16,7 +15,6 @@ await Promise.all([
 ]);
 // tables de caractères, polices et décodeurs dont pdf.js a besoin pour certains livres
 for (const d of ["cmaps", "standard_fonts", "wasm", "iccs"]) await cp(`node_modules/pdfjs-dist/${d}`, `out/renderer/pdfjs/${d}`, { recursive: true });
-await prepareFolio("out/renderer/folio");
 // moteur vocal pour la puce visée ; npm n'installe que celui de la machine qui construit
 const name = `@fugood/node-whisper-${process.platform}-${process.env.npm_config_arch || process.arch}`;
 const version = JSON.parse(await readFile("package.json", "utf8")).optionalDependencies[name];

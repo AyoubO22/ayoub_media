@@ -78,8 +78,9 @@ export function Card({ item, n = 0 }: { item: Item; n?: number }) {
   const behind = sch?.eps.length ? follow(item, sch, Date.now()).behind : 0;
   return (
     <button className="card" style={{ "--n": Math.min(n, 24) } as React.CSSProperties} onClick={() => open(item.id)} onContextMenu={(e) => { e.preventDefault(); void api.cardMenu(item.id); }}>
-      <span className="card-art" data-cover={item.id}>
+      <span className={item.kind === "livre" || item.kind === "manga" ? "card-art tome" : "card-art"} data-cover={item.id}>
         <Cover item={item} />
+        {(item.kind === "livre" || item.kind === "manga") && p > 0 && p < 1 && item.status !== "termine" && <i className="ruban" aria-hidden="true" />}
         {item.favorite && <span className="badge card-fav" title="Favori"><Heart size={12} fill="currentColor" aria-label="Favori" /></span>}
         {item.trophies?.platinum && <span className="badge card-platine" title="Platine"><Trophy size={13} /><span className="sr">Platine</span></span>}
         {behind > 0 && <span className="badge card-new" title={behind > 1 ? `${behind} épisodes sortis à voir` : "1 épisode sorti à voir"}>{behind}<span className="sr"> à voir</span></span>}

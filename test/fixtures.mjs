@@ -99,3 +99,20 @@ export async function makeDisk(root) {
   ]));
 }
 if (process.argv[1]?.endsWith("fixtures.mjs")) await makeDisk(process.argv[2]);
+
+/** Un long livre : 60 chapitres très inégaux, une grande image, une page « 100vh », des liens. */
+export async function makeLongBook(out) {
+  const files = [], add = (n, t) => files.push([n, t]), N = 60;
+  add("mimetype", "application/epub+zip");
+  add("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/livre.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  const ids = Array.from({ length: N }, (_, i) => i + 1), page = (t, b) => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${t}</title><link rel="stylesheet" href="../s.css"/></head><body>${b}</body></html>`;
+  add("OPS/livre.opf", `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="i">long</dc:identifier><dc:title>Le Long Cours</dc:title><dc:language>fr</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="s" href="s.css" media-type="text/css"/><item id="im" href="im.svg" media-type="image/svg+xml"/>${ids.map((i) => `<item id="c${i}" href="t/c${i}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest><spine>${ids.map((i) => `<itemref idref="c${i}"/>`).join("")}</spine></package>`);
+  add("OPS/s.css", "html,body{height:100%;margin:0} .plein{height:100vh;background:#dde} p{margin:0 0 1em}");
+  add("OPS/im.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1800"><rect width="900" height="1800" fill="#7a9"/></svg>');
+  add("OPS/nav.xhtml", `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>n</title></head><body><nav epub:type="toc"><ol>${ids.map((i) => `<li><a href="t/c${i}.xhtml">Étape ${i}</a></li>`).join("")}</ol></nav></body></html>`);
+  for (const i of ids) {
+    const n = i % 9 === 0 ? 0 : i % 7 === 0 ? 90 : 3 + ((i * 5) % 14);
+    add(`OPS/t/c${i}.xhtml`, page(`Étape ${i}`, `<h1>Étape ${i}</h1>${i === 5 ? '<img src="../im.svg" alt=""/>' : ""}${i === 11 ? '<div class="plein">Pleine page</div>' : ""}${i === 3 ? '<p><a href="c40.xhtml#note">Voir la note</a></p>' : ""}${Array.from({ length: n }, (_, k) => `<p>Étape ${i}, passage ${k + 1}. La mer était calme et le bateau avançait sans bruit vers la prochaine île, que personne n'avait encore décrite.</p>${i === 40 && k === 2 ? '<p id="note">La note du chapitre quarante.</p>' : ""}`).join("")}`));
+  }
+  await writeFile(out, zip(files));
+}

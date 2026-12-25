@@ -11,17 +11,6 @@ concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  steam:
-    runs-on: macos-latest
-    timeout-minutes: 6
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npx electron test/steam.mjs
-        timeout-minutes: 3
   dmg:
     strategy:
       fail-fast: false

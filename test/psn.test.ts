@@ -68,8 +68,8 @@ test("connexion, jeton renouvelé, session expirée, rien de secret pour l'inter
   assert.equal(psn.state.connected, false); assert.equal(await readFile(file, "utf8"), "null");
 });
 test("numéro du compte Steam", () => {
-  assert.equal(steamIdOf(`http://localhost/ayoub-media-steam?openid.claimed_id=${encodeURIComponent("https://steamcommunity.com/openid/id/76561190000000001")}`), "76561190000000001");
-  assert.throws(() => steamIdOf("http://localhost/ayoub-media-steam?openid.mode=cancel"), /pas confirmé/);
+  assert.equal(steamIdOf(`https://ayoub-media.invalid/steam?openid.claimed_id=${encodeURIComponent("https://steamcommunity.com/openid/id/76561190000000001")}`), "76561190000000001");
+  assert.throws(() => steamIdOf("https://ayoub-media.invalid/steam?openid.mode=cancel"), /pas confirmé/);
 });
 test("TheTVDB : pages, titres français, numérotation différente", async () => {
   const k = { tvdbKey: "k", tvdbPin: "" }; let sent: any;

@@ -9,8 +9,8 @@ Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, ave
 - **Audiolivres** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
-- **Livres** : PDF et EPUB ouverts comme de vrais livres en 3D (Folio), avec stylos, surligneurs et marque-pages. Une lecture classique reste à un clic (taille du texte, recherche, lire en écoutant).
-- **Mangas** : PDF, CBZ, CBR ou dossier d'images ; la page se courbe et suit la main, de droite à gauche, avec bande de vignettes et aperçu.
+- **Livres** : PDF et EPUB en lecture continue, avec teinte, taille, police, interligne et largeur de colonne, repères de chapitres, recherche, aperçu en tirant le curseur, et lire en écoutant.
+- **Mangas** : PDF, CBZ, CBR ou dossier d'images, en défilement ou page par page (simple ou double, de droite à gauche), avec aperçu en tirant le curseur et vue de toutes les pages.
 - **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, séries avec un nouvel épisode sur l'icône du Dock.
 - **PlayStation** : connexion sur la page de Sony, puis tous les jeux joués avec le temps de jeu, les trophées et les platines, remis à jour toutes les 6 heures. Les jetons de connexion restent sur le Mac (`playstation.json`, lisible par ton seul compte).
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.

@@ -37,8 +37,8 @@ const srv = createServer((q, r) => {
     : { workflow_runs: [{ id: 1, run_number: offer.n, conclusion: "success", repository: { id: 1 }, head_repository: { id: 1 } }] }));
 });
 await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
-const launch = async () => {
-  const e = await _electron.launch({ executablePath: bin, env: { ...process.env, AYOUB_MEDIA_DATA: data, AYOUB_MEDIA_MAJ: `http://127.0.0.1:${srv.address().port}` } });
+const launch = async (from = bin) => {
+  const e = await _electron.launch({ executablePath: from, env: { ...process.env, AYOUB_MEDIA_APPS: path.dirname(app), AYOUB_MEDIA_DATA: data, AYOUB_MEDIA_MAJ: `http://127.0.0.1:${srv.address().port}` } });
   e.process().stderr.on("data", (d) => { if (/\[maj\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await e.firstWindow();
   await page.locator(".side").waitFor();
@@ -46,6 +46,19 @@ const launch = async () => {
 };
 try {
   console.log("version de départ", version());
+  // lancée depuis ailleurs, comme quand macOS isole une app téléchargée : elle se débloque et se rouvre depuis Applications
+  const mark = () => { try { return x("xattr", ["-p", "com.apple.quarantine", app], { stdio: ["ignore", "pipe", "ignore"] }).toString(); } catch { return ""; } };
+  x("xattr", ["-w", "com.apple.quarantine", "0081;00000000;Safari;", app]); assert.ok(mark());
+  const far = path.join(tmp, "ailleurs/Ayoub Media.app"); await mkdir(path.dirname(far)); x("ditto", ["--noqtn", src, far]);
+  const b = await launch(path.join(far, "Contents/MacOS/Ayoub Media"));
+  await until("mal placée", async () => (await b.state()).misplaced);
+  await b.page.locator(".side").getByRole("button", { name: "Réglages" }).click();
+  const left = new Promise((r) => b.e.process().once("exit", r));
+  await b.page.getByRole("button", { name: "Réparer et rouvrir" }).click(); await left;
+  const back = await until("rouverte depuis Applications", () => x("pgrep", ["-f", bin]).toString().trim().split("\n")[0]);
+  assert.equal(mark(), ""); process.kill(Number(back)); await new Promise((r) => setTimeout(r, 1500));
+  console.log("ok  débloquée et rouverte depuis Applications");
+
   let a = await launch();
   await until("téléchargée", async () => (await a.state()).step === "prete" || ((await a.state()).step === "erreur" && Promise.reject(new Error((await a.state()).message))));
   await a.page.locator(".maj").waitFor();

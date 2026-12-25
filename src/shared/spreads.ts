@@ -20,11 +20,3 @@ export function spreadsOf(count: number, o: { double: boolean; rtl: boolean; cov
 }
 export const pagesOf = (s?: Spread): number[] => [...new Set([s?.first?.i, s?.second?.i].filter((x): x is number => x !== undefined))];
 export const nameOf = (s?: Spread) => { const p = pagesOf(s); return p.length > 1 ? `${p[0] + 1}-${p[1] + 1}` : p.length ? String(p[0] + 1) : ""; };
-
-/** Angle (0 à 180) de chacune des bandes d'une feuille : le bord qu'on tient part devant, la reliure suit. */
-export function curl(t: number, strips: number, lag = 0.45): number[] {
-  return Array.from({ length: strips }, (_, k) => {
-    const x = Math.max(0, Math.min(1, t * (1 + lag) - lag * (1 - k / (strips - 1))));
-    return 180 * x * x * (3 - 2 * x);
-  });
-}

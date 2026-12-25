@@ -1,43 +1,60 @@
 import { useEffect, useRef, useState } from "react";
-import ePub, { type Book, type NavItem, type Rendition } from "epubjs";
-import { ArrowLeft, ChevronLeft, ChevronRight, List, Box, Maximize, Minus, Plus } from "lucide-react";
+import ePub, { EpubCFI, type Book, type NavItem } from "epubjs";
+import { Search } from "lucide-react";
 import { fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
+import { BookView, type Place, type Shown, type Target } from "./bookview.ts";
 import { useReadAlong } from "./ReadAlong.tsx";
+import { Bar, Choice, LookIcon, Pop, Rail, Scrub, Slide, Tints, useTint, type Mark } from "./chrome.tsx";
 import { closeOr, toggleFull, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
 
-const THEMES: Record<string, [string, string]> = { clair: ["#fbfaf7", "#1d1d1f"], sepia: ["#f3e9d6", "#43341f"], sombre: ["#141517", "#cfd0d3"] };
 const FONTS: Record<string, string> = { livre: "", serif: "'New York', 'Iowan Old Style', Georgia, serif", sans: "-apple-system, 'Helvetica Neue', Arial, sans-serif" };
+const WIDTH: Record<string, number> = { etroite: 520, moyenne: 660, large: 860 };
+const LINE: Record<string, number> = { serre: 1.4, normal: 1.65, aere: 1.95 };
+const CHUNK = 800; // signes par repère
+type Section = { index: number; href: string; load(f: unknown): Promise<unknown>; find(q: string): { cfi: string; excerpt: string }[]; unload(): void };
+interface Chapter extends Mark { href: string; section: number }
+interface Hit { cfi: string; text: string; section: number }
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export default function EpubReader({ item, file, onClose, onNext, on3d }: ReaderProps) {
+export default function EpubReader({ item, file, onClose, onNext }: ReaderProps) {
   const { toast } = useStore();
   const box = useRef<HTMLDivElement>(null);
   const book = useRef<Book | null>(null);
-  const rend = useRef<Rendition | null>(null);
-  const cfi = useRef(file.position && !file.position.done && file.position.loc?.startsWith("epubcfi") ? file.position.loc : undefined);
-  // place venue du livre en 3D : seulement une part du livre, à convertir une fois le texte découpé
-  const from3d = useRef(file.position && !file.position.done && !cfi.current ? file.position.value / 100 : 0);
-  const [flow, setFlow] = useStored("epub-flux", "pages");
-  const [tint, setTint] = useStored("epub-teinte", "clair");
-  const [size, setSize] = useStored("epub-taille", 110);
+  const rend = useRef<BookView | null>(null);
+  const old = file.position && !file.position.done ? file.position : undefined;
+  const cfi = useRef(old?.loc?.startsWith("epubcfi") ? old.loc : undefined);
+  // place notée par l'ancien livre en 3D : seulement une part du livre, à convertir une fois le texte découpé
+  const part = useRef(old && !cfi.current ? old.value / 100 : 0);
+  const paper = useTint();
+  const [size, setSize] = useStored("livre-corps", 18);
   const [font, setFont] = useStored("epub-police", "livre");
-  const [toc, setToc] = useState<NavItem[]>([]);
-  const [showToc, setShowToc] = useState(false);
-  const [pct, setPct] = useState(file.position?.value ?? 0);
-  const [chapter, setChapter] = useState("");
-  const pos = usePosition(item, file, 3000, "readTime");
-  const live = useRef({ save: pos.save, move: (_d: number) => {} });
-  live.current.save = pos.save;
+  const [width, setWidth] = useStored("livre-colonne", "moyenne");
+  const [line, setLine] = useStored("livre-interligne", "normal");
+  const [para, setPara] = useStored("livre-paragraphes", "livre");
+  const [toc, setToc] = useState<Chapter[]>([]);
+  const [open, setOpen] = useState<"" | "toc" | "look" | "find">("");
+  const [pct, setPct] = useState(old?.value ?? 0);
+  const [section, setSection] = useState(0);
+  const [cut, setCut] = useState(0);
   const [ready, setReady] = useState(false);
-  // epub.js revient à la dernière page connue après un redimensionnement : tant qu'un saut n'est pas arrivé, il doit viser sa destination
-  const goal = useRef<{ target: string } | null>(null);
-  const jump = async (target: string) => {
-    const r = rend.current;
-    if (!r) return;
-    const mine = (goal.current = { target });
-    try { await r.display(target); } finally { window.setTimeout(() => { if (goal.current === mine) goal.current = null; }, 1000); }
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<Hit[] | null>(null);
+  const pos = usePosition(item, file, 3000, "readTime");
+  const save = useRef(pos.save);
+  save.current = pos.save;
+  const jump = async (target: Target) => { await rend.current?.show(target); };
+  /** Glisse jusqu'à un passage déjà affiché, posé au tiers de la page ; sinon, y saute. */
+  const glide = async (target: Target, c?: Shown, r?: Range) => {
+    const v = rend.current, s = v?.root;
+    if (!v || !s || !c || !r) return jump(target);
+    const y = (c.window.frameElement as HTMLElement).getBoundingClientRect().top + r.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight * 0.3;
+    if (Math.abs(y) > s.clientHeight * 1.5) return jump(target);
+    v.scroll(y, !calm());
   };
-  const along = useReadAlong({ item, file, box, book, rend, jump });
+  const along = useReadAlong({ item, file, box, book, rend, jump: glide });
+  const moved = useRef(along.moved);
+  moved.current = along.moved;
 
   useEffect(() => {
     let on = true;
@@ -48,72 +65,132 @@ export default function EpubReader({ item, file, onClose, onNext, on3d }: Reader
       book.current = b;
       await b.ready;
       if (!on) return;
-      setToc(b.navigation.toc);
+      const flat: Chapter[] = [];
+      const walk = (l: NavItem[], depth: number) => { for (const t of l) { flat.push({ label: t.label.trim(), depth, href: t.href, section: (b.spine.get(t.href.split("#")[0]) as unknown as Section | null)?.index ?? -1 }); if (t.subitems) walk(t.subitems, depth + 1); } };
+      walk(b.navigation.toc, 0);
+      setToc(flat);
       setReady(true);
-      await b.locations.generate(1500);
-      if (on && from3d.current) { const p = from3d.current; from3d.current = 0; await jump(b.locations.cfiFromPercentage(p)); }
-      if (on) report();
+      await b.locations.generate(CHUNK);
+      if (!on) return;
+      setCut(b.locations.length());
+      if (part.current) { const p = part.current; part.current = 0; await jump(b.locations.cfiFromPercentage(p)); }
+      if (on && here.current) report(here.current);
     })().catch((e) => { if (on) { toast(`EPUB illisible : ${e?.message ?? e}. Les livres protégés par un DRM ne s'ouvrent pas ici.`, true); onClose(); } });
     return () => { on = false; book.current?.destroy(); book.current = null; };
   }, []);
 
-  const report = () => {
-    const b = book.current, r = rend.current;
-    const loc = r?.location;
-    if (!b || !loc?.start) return;
-    cfi.current = loc.start.cfi;
-    const ch = b.navigation.get(loc.start.href);
-    if (ch?.label) setChapter(ch.label.trim());
-    if (!b.locations.length() || from3d.current) return; // pourcentage inconnu tant que le livre n'est pas découpé
-    const p = loc.atEnd ? 100 : b.locations.percentageFromCfi(loc.start.cfi) * 100;
+  const here = useRef<Place | null>(null);
+  const report = (at: Place) => {
+    const b = book.current;
+    here.current = at;
+    if (!b) return;
+    cfi.current = at.cfi;
+    setSection(at.section);
+    if (!b.locations.length() || part.current) return; // place inconnue tant que le livre n'est pas découpé
+    const p = at.end ? 100 : b.locations.percentageFromCfi(at.cfi) * 100;
     setPct(p);
-    live.current.save({ value: Math.round(p * 10) / 10, total: 100, loc: loc.start.cfi, done: Boolean(loc.atEnd) || p > 98 });
+    save.current({ value: Math.round(p * 10) / 10, total: 100, loc: at.cfi, done: at.end });
   };
 
+  const css = `html, body { background: ${paper.paper} !important; color: ${paper.ink} !important; font-size: ${size}px !important; }
+html, body { height: auto !important; min-height: 0 !important; max-height: none !important; overflow: hidden !important; columns: auto !important; }
+::highlight(voix) { background-color: rgb(255 184 64 / .42); }
+body { margin: 0 !important; display: flow-root !important; position: static !important; width: auto !important; padding: 26px max(34px, calc((100% - ${WIDTH[width]}px) / 2)) !important; box-sizing: border-box !important; -webkit-font-smoothing: antialiased; ${FONTS[font] ? `font-family: ${FONTS[font]} !important;` : ""} }
+p, span, div, li, h1, h2, h3, h4, h5, h6, blockquote, td, a, em, strong, i, b { color: inherit !important; background-color: transparent !important; ${FONTS[font] ? "font-family: inherit !important;" : ""} }
+p, li, blockquote { line-height: ${LINE[line]} !important; }
+${para === "livre" ? "" : `p { margin-top: 0 !important; margin-bottom: ${para === "espaces" ? ".95em" : "0"} !important; text-indent: ${para === "espaces" ? "0" : "1.6em"} !important; }`}
+img, svg { max-width: 100% !important; max-height: ${Math.round(innerHeight * 0.86)}px !important; height: auto; }`;
+  const look = useRef(css);
+  look.current = css;
+  const dress = (d: Document) => { let s = d.getElementById("am-style"); if (!s) { s = d.createElement("style"); s.id = "am-style"; d.head.append(s); } s.textContent = look.current; };
+
+  const live = useRef(report);
+  live.current = report;
   useEffect(() => {
     if (!ready || !book.current) return;
-    const r = book.current.renderTo(box.current!, { width: "100%", height: "100%", flow: flow === "pages" ? "paginated" : "scrolled-doc", spread: "auto", minSpreadWidth: 1000, allowScriptedContent: false });
-    rend.current = r;
-    for (const [k, [background, color]] of Object.entries(THEMES)) r.themes.register(k, { body: { background: `${background} !important`, color: `${color} !important` }, "p, span, div, li, h1, h2, h3, h4, blockquote, td": { color: "inherit !important", "background-color": "transparent !important" }, a: { color: "inherit !important" }, img: { "max-width": "100% !important" } });
-    r.themes.select(tint);
-    along.attach(r);
-    r.themes.fontSize(`${size}%`);
-    if (FONTS[font]) r.themes.font(FONTS[font]);
-    r.on("relocated", report);
-    r.on("keydown", (e: KeyboardEvent) => window.dispatchEvent(new KeyboardEvent("keydown", { key: e.key })));
-    void r.display(cfi.current).catch(() => r.display());
-    const ro = new ResizeObserver(() => { const n = box.current; if (n && n.clientWidth) try { (r as unknown as { resize(w: number, h: number, target?: string): void }).resize(n.clientWidth, n.clientHeight, goal.current?.target); } catch { /* pas encore affiché */ } });
-    ro.observe(box.current!);
-    return () => { ro.disconnect(); r.destroy(); rend.current = null; };
-  }, [ready, flow]);
-  useEffect(() => { rend.current?.themes.select(tint); }, [tint]);
-  useEffect(() => { rend.current?.themes.fontSize(`${size}%`); }, [size]);
-  useEffect(() => { rend.current?.themes.font(FONTS[font] || "inherit"); }, [font]);
+    const v = new BookView(book.current, box.current!, dress, { move: (p) => live.current(p), touch: () => moved.current(), key: (key) => window.dispatchEvent(new KeyboardEvent("keydown", { key })) });
+    rend.current = v;
+    along.attach(v);
+    void v.show(cfi.current);
+    return () => { v.close(); rend.current = null; };
+  }, [ready]);
+  // une nouvelle taille change la hauteur de tout ce qui précède : on revient à la ligne qu'on lisait
+  const first = useRef(true);
+  const still = useRef<{ at?: string; timer: number }>({ timer: 0 });
+  const apply = (keep: boolean) => {
+    const s = still.current;
+    s.at ??= cfi.current;
+    for (const c of rend.current?.getContents() ?? []) dress(c.document);
+    clearTimeout(s.timer);
+    s.timer = window.setTimeout(() => { const at = s.at; s.at = undefined; if (keep && at) void jump(at); }, 220);
+  };
+  useEffect(() => { if (!first.current) apply(true); }, [size, font, width, line, para]);
+  useEffect(() => { if (!first.current) apply(false); first.current = false; }, [paper.real]);
+  useEffect(() => () => clearTimeout(still.current.timer), []);
 
-  const move = (d: number) => { along.moved(); goal.current = null; void (d > 0 ? rend.current?.next() : rend.current?.prev()); };
-  useKeys({ ArrowLeft: () => move(-1), ArrowRight: () => move(1), " ": () => move(1), PageDown: () => move(1), PageUp: () => move(-1), "+": () => setSize(Math.min(220, size + 10)), "-": () => setSize(Math.max(70, size - 10)), f: toggleFull, n: () => onNext?.(), Escape: closeOr(onClose) });
-  const tree = (l: NavItem[]) => <ul>{l.map((t) => <li key={t.id + t.href}><button onClick={() => { along.moved(); void jump(t.href); }}>{t.label.trim()}</button>{(t.subitems?.length ?? 0) > 0 && tree(t.subitems!)}</li>)}</ul>;
+  const aim = useRef({ top: 0, at: 0 });
+  const page = (d: number) => {
+    const v = rend.current, s = v?.root;
+    if (!v || !s) return;
+    v.touched();
+    // deux appuis rapprochés font deux pages, même si la première glisse encore
+    const from = performance.now() - aim.current.at < 450 && Math.abs(aim.current.top - s.scrollTop) < s.clientHeight * 1.8 ? aim.current.top : s.scrollTop;
+    aim.current = { top: from + d * s.clientHeight * 0.86, at: performance.now() };
+    s.scrollTo({ top: aim.current.top, behavior: calm() ? "auto" : "smooth" });
+  };
+  const nudge = (d: number) => { rend.current?.touched(); rend.current?.scroll(d * 90, false); };
+  const go = (target: string) => { along.moved(); void jump(target); };
+  const chapterAt = (s: number) => { let k = -1; for (let i = 0; i < toc.length; i++) if (toc[i].section >= 0 && toc[i].section <= s && (k < 0 || toc[i].section > toc[k].section)) k = i; return k; };
+  const now = chapterAt(section);
+
+  const peek = async (p: number) => {
+    const b = book.current!, at = cut ? b.locations.cfiFromPercentage(p) : "";
+    const s = at ? new EpubCFI(at).spinePos : 0;
+    const right = `${Math.round(p * 100)} %`, title = toc[chapterAt(s)]?.label ?? item.title;
+    if (!at) return { title, right };
+    const r = await b.getRange(at).catch(() => null);
+    const from = r?.startContainer.textContent?.slice(r.startOffset).replace(/\s+/g, " ").trim() ?? "";
+    return { title, right, text: from ? `${from.slice(0, 130)}${from.length > 130 ? "…" : ""}` : undefined };
+  };
+  const seeking = useRef(0);
+  const find = async () => {
+    const b = book.current, mine = ++seeking.current, out: Hit[] = [];
+    if (!b || q.trim().length < 2) { setHits(null); return; }
+    setHits([]);
+    for (const s of (b.spine as unknown as { spineItems: Section[] }).spineItems) {
+      if (mine !== seeking.current || !book.current) return;
+      await s.load(b.load.bind(b)).catch(() => {});
+      try { for (const h of s.find(q.trim())) out.push({ cfi: h.cfi, text: h.excerpt.replace(/\s+/g, " "), section: s.index }); } catch { /* section illisible */ }
+      s.unload();
+      if (out.length >= 200) break;
+    }
+    if (mine === seeking.current) setHits(out);
+  };
+  const minutes = cut ? Math.round(((1 - pct / 100) * cut * CHUNK) / 1200) : 0;
+  const left = !cut ? undefined : minutes < 1 ? "Bientôt fini" : minutes < 60 ? `Encore ${minutes} min environ` : `Encore ${Math.round(minutes / 60)} h environ`;
+  const resize = (d: number) => setSize(Math.max(13, Math.min(32, size + d)));
+  useKeys({ ArrowLeft: () => page(-1), ArrowRight: () => page(1), ArrowUp: () => nudge(-1), ArrowDown: () => nudge(1), " ": () => page(1), PageDown: () => page(1), PageUp: () => page(-1), "+": () => resize(1), "=": () => resize(1), "-": () => resize(-1), "/": () => setOpen("find"), f: toggleFull, n: () => onNext?.(), Escape: () => (open ? setOpen("") : closeOr(onClose)()) });
+  const pop = (k: "look" | "find") => ({ open: open === k, setOpen: (v: boolean) => setOpen(v ? k : "") });
   return (
-    <div className="doc epub" style={{ "--paper": THEMES[tint][0], "--inked": THEMES[tint][1] } as React.CSSProperties}>
-      <header className="r-top solid">
-        <button className="icon" onClick={onClose} aria-label="Fermer le lecteur"><ArrowLeft size={20} /></button>
-        <button className="icon" aria-pressed={showToc} aria-label="Sommaire" title="Sommaire" onClick={() => setShowToc(!showToc)}><List size={18} /></button>
-        <b>{item.title}</b><span>{chapter}</span><span className="grow" /><button className="icon" aria-label="Livre en 3D" title="Livre en 3D" onClick={on3d}><Box size={18} /></button>{along.ui}
-        <button className="icon" aria-label="Texte plus petit" onClick={() => setSize(Math.max(70, size - 10))}><Minus size={16} /></button><small>{size} %</small><button className="icon" aria-label="Texte plus grand" onClick={() => setSize(Math.min(220, size + 10))}><Plus size={16} /></button>
-        <select aria-label="Police" value={font} onChange={(e) => { setFont(e.target.value); e.target.blur(); }}><option value="livre">Police du livre</option><option value="serif">Serif</option><option value="sans">Sans serif</option></select>
-        <select aria-label="Affichage" value={flow} onChange={(e) => { setFlow(e.target.value); e.target.blur(); }}><option value="pages">Par pages</option><option value="continu">Défilement</option></select>
-        <select aria-label="Teinte" value={tint} onChange={(e) => { setTint(e.target.value); e.target.blur(); }}><option value="clair">Clair</option><option value="sepia">Sépia</option><option value="sombre">Sombre</option></select>
-        <button className="icon" aria-label="Plein écran" title="Plein écran" onClick={toggleFull}><Maximize size={18} /></button>
-      </header>
-      <div className="doc-body">
-        {showToc && <nav className="toc" aria-label="Sommaire">{tree(toc)}</nav>}
-        <div className="epub-wrap">
-          <button className="turn" aria-label="Page précédente" onClick={() => move(-1)}><ChevronLeft size={22} /></button>
-          <div ref={box} className="epub-box" />
-          <button className="turn" aria-label="Page suivante" onClick={() => move(1)}><ChevronRight size={22} /></button>
-          <span className="pct">{Math.round(pct)} %</span>
-        </div>
-      </div>
+    <div className="rd epub" style={paper.style}>
+      <Bar item={item} sub={toc[now]?.label} place={`${Math.round(pct)} %`} toc={open === "toc"} onToc={toc.length ? () => setOpen(open === "toc" ? "" : "toc") : undefined} onClose={onClose}>
+        {along.ui}
+        <Pop label="Chercher" icon={<Search size={17} />} {...pop("find")}>
+          <form onSubmit={(e) => { e.preventDefault(); void find(); }}><input type="search" autoFocus placeholder="Chercher dans le livre" aria-label="Chercher dans le livre" value={q} onChange={(e) => { setQ(e.target.value); setHits(null); }} /></form>
+          {hits && <div className="hits">{hits.length ? hits.map((h, i) => <button key={i} onClick={() => { setOpen(""); go(h.cfi); }}><small>{toc[chapterAt(h.section)]?.label ?? ""}</small><span>{h.text}</span></button>) : <p>Rien trouvé.</p>}</div>}
+        </Pop>
+        <Pop label="Apparence du texte" icon={LookIcon} {...pop("look")}>
+          <Tints value={paper.tint} onChange={paper.setTint} />
+          <Slide label="Taille" min={13} max={32} value={size} show={String(size)} onChange={setSize} />
+          <Choice label="Police" value={font} onChange={setFont} options={[["livre", "Du livre"], ["serif", "Serif"], ["sans", "Sans"]]} />
+          <Choice label="Interligne" value={line} onChange={setLine} options={[["serre", "Serré"], ["normal", "Normal"], ["aere", "Aéré"]]} />
+          <Choice label="Colonne" value={width} onChange={setWidth} options={[["etroite", "Étroite"], ["moyenne", "Moyenne"], ["large", "Large"]]} />
+          <Choice label="Paragraphes" value={para} onChange={setPara} options={[["livre", "Du livre"], ["retrait", "Retrait"], ["espaces", "Espacés"]]} />
+        </Pop>
+      </Bar>
+      <div ref={box} className="epub-box" />
+      <Rail item={item} marks={toc} current={now} left={left} open={open === "toc"} setOpen={(v) => setOpen(v ? "toc" : "")} onGo={(i) => go(toc[i].href)} />
+      <Scrub name="Position dans le livre" value={pct / 100} steps={cut} peek={peek} onGo={(p) => { if (cut) go(book.current!.locations.cfiFromPercentage(p)); }} />
     </div>
   );
 }

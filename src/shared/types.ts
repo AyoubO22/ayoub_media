@@ -111,6 +111,8 @@ export interface UpdateState {
   version?: string;
   pct?: number;
   message?: string;
+  /** l'app ne tourne pas depuis Applications : elle peut s'y rouvrir elle-même */
+  misplaced?: boolean;
 }
 
 export interface FoundFile { path: string; label: string; season?: number; episode?: number }

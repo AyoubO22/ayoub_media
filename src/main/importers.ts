@@ -162,9 +162,10 @@ export async function readImport(name: string, buf: Buffer, fallback: Kind): Pro
 }
 
 // connexion OpenID de Steam : elle ne donne que le numéro du compte
-export const STEAM_BACK = "http://localhost/ayoub-media-steam";
+// Steam refuse « localhost » (403). « .invalid » n'existe nulle part : l'adresse est lue au passage, jamais ouverte.
+export const STEAM_BACK = "https://ayoub-media.invalid/steam";
 const OPENID = "http://specs.openid.net/auth/2.0";
-export const STEAM_SIGN_IN = `https://steamcommunity.com/openid/login?${new URLSearchParams({ "openid.ns": OPENID, "openid.mode": "checkid_setup", "openid.return_to": STEAM_BACK, "openid.realm": "http://localhost/", "openid.identity": `${OPENID}/identifier_select`, "openid.claimed_id": `${OPENID}/identifier_select` })}`;
+export const STEAM_SIGN_IN = `https://steamcommunity.com/openid/login?${new URLSearchParams({ "openid.ns": OPENID, "openid.mode": "checkid_setup", "openid.return_to": STEAM_BACK, "openid.realm": new URL("/", STEAM_BACK).href, "openid.identity": `${OPENID}/identifier_select`, "openid.claimed_id": `${OPENID}/identifier_select` })}`;
 export function steamIdOf(back: string): string {
   const id = new URL(back).searchParams.get("openid.claimed_id")?.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/)?.[1];
   if (!id) throw new Error("Steam n'a pas confirmé la connexion. Réessaie.");

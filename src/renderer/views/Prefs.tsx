@@ -83,6 +83,7 @@ export function Prefs() {
         <div className="fields">{key("updateKey", "Clé GitHub", "github_pat_…")}</div>
         <div className="row">
           {update?.step === "prete" ? <button className="primary" onClick={() => void run(api.updateNow())}>Redémarrer et installer</button>
+            : update?.misplaced ? <button className="primary" onClick={() => void run(api.updateSettle())}>Réparer et rouvrir</button>
             : <button disabled={!settings.updateKey || !update || ["cherche", "telecharge", "impossible"].includes(update.step)} onClick={() => void run(api.updateCheck())}>Chercher maintenant</button>}
           <span role="status" className={update?.step === "erreur" ? "error" : ""}>{update && updateText(update, Boolean(settings.updateKey))}</span>
         </div>

@@ -12,7 +12,6 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
-import { epubPdf } from "./epubpdf.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
 import { Updater } from "./update.ts";
@@ -100,7 +99,7 @@ async function filePath(itemId: string, fileId: string): Promise<string> {
 
 const updater = new Updater({
   dir: path.join(app.getPath("userData"), "maj"), version: app.getVersion(), exe: app.getPath("exe"), packaged: app.isPackaged,
-  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ,
+  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ, homes: process.env.AYOUB_MEDIA_APPS?.split(":"),
 });
 let reopen = false;
 app.on("will-quit", () => updater.install(reopen));
@@ -323,6 +322,7 @@ const api = {
   psnDisconnect: () => psn.signOut(),
   updateState: () => updater.state,
   updateCheck: () => updater.check(),
+  async updateSettle() { await updater.settle(); app.quit(); },
   updateNow() { reopen = true; app.quit(); },
   badge(n: number) { app.setBadgeCount(Math.max(0, Math.floor(n))); },
   /** Menu du clic droit, celui du système. */
@@ -475,11 +475,6 @@ const api = {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Sous-titres", extensions: ["srt", "ass", "ssa", "vtt"] }] });
     return p ? { id: `f${p}`, title: path.basename(p) } : null;
   },
-  /** Prépare un livre pour le lecteur en 3D ; un EPUB est mis en pages, l'avancement arrive par « pages ». */
-  async bookPages(id: string, fileId: string) {
-    const file = await filePath(id, fileId);
-    if (readerFor(file) === "epub") await epubPdf(file, cacheDir(), (part) => send("pages", { file: fileId, part }));
-  },
   async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
   /** Durée et chapitres de toutes les parties audio d'une fiche. */
   async audioParts(id: string, fileId: string): Promise<AudioPart[]> {
@@ -550,11 +545,6 @@ async function handle(req: Request): Promise<Response> {
           if (!img.isEmpty()) return new Response(new Uint8Array(img.resize({ width: Math.min(w, 600), quality: "good" }).toJPEG(78)), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600" } });
         }
         return new Response(new Uint8Array(await c.read(i)), { headers: { "Content-Type": MIME[extOf(c.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
-      }
-      // un livre en pages : le PDF lui-même, ou l'EPUB mis en pages
-      case "pages": {
-        const file = await filePath(parts[1], parts[2]);
-        return await sendFile(readerFor(file) === "epub" ? await epubPdf(file, cacheDir(), () => {}) : file, req, { "Content-Type": "application/pdf" });
       }
       case "stream": {
         const file = await filePath(parts[1], parts[2]);

@@ -1,3 +1,4 @@
+import { STEAM_SIGN_IN } from "../src/main/importers.ts";
 // Interroge les vrais catalogues (réseau nécessaire) : node test/live.ts
 import os from "node:os";
 import path from "node:path";
@@ -41,3 +42,9 @@ if (process.env.GH_CLE) try {
   await download(o, process.env.GH_CLE, path.join(os.tmpdir(), "version.zip"), () => {});
   console.log(`ok  mise à jour : ${o.version}, ${Math.round(o.size / 1e6)} Mo, empreinte juste`);
 } catch (e) { process.exitCode = 1; console.log(`KO  mise à jour : ${(e as Error).message}`); }
+
+// la page de connexion doit accepter notre adresse de retour
+const steam = await fetch(STEAM_SIGN_IN).catch((e) => ({ status: (e as Error).message, text: async () => "" }));
+const signin = steam.status === 200 && /Sign In/i.test(await steam.text());
+if (!signin) process.exitCode = 1;
+console.log(`${signin ? "ok" : "KO"}  connexion Steam : ${steam.status}`);

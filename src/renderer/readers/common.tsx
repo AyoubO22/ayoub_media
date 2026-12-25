@@ -3,11 +3,7 @@ import type { FilePosition, Item, MediaFile } from "../../shared/types.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 
-export interface ReaderProps { item: Item; file: MediaFile; onClose(): void; onNext?: () => void; /** passer au livre en 3D */ on3d?: () => void }
-
-let writing: Promise<unknown> = Promise.resolve();
-/** Attend que la dernière position soit écrite (un lecteur qui se ferme l'écrit en partant). */
-export const positionSaved = () => writing;
+export interface ReaderProps { item: Item; file: MediaFile; onClose(): void; onNext?: () => void; }
 
 /** Enregistre la position : au plus toutes les `every` ms, et toujours en quittant. */
 export function usePosition(item: Item, file: MediaFile, every: number, count?: "readTime") {
@@ -21,7 +17,7 @@ export function usePosition(item: Item, file: MediaFile, every: number, count?: 
     if (!p) return;
     st.current.pending = null;
     st.current.last = Date.now();
-    writing = run(api.savePosition(item.id, file.id, p));
+    void run(api.savePosition(item.id, file.id, p));
   };
   useEffect(() => {
     window.addEventListener("beforeunload", flush);

@@ -5,7 +5,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { makeDisk } from "./fixtures.mjs";
+import { makeDisk, makeLongBook } from "./fixtures.mjs";
 import { fakeHearing, makeAudiobook, makeOverlay } from "./audiobook.mjs";
 const require = createRequire(import.meta.url);
 const { _electron } = require("playwright");
@@ -34,7 +34,7 @@ await new Promise((ok) => sonyServer.listen(0, "127.0.0.1", ok));
 sonyServer.unref();
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ...(process.env.PART && process.env.PART !== "folio" ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -45,21 +45,20 @@ const launch = async () => {
 let { app, page } = await launch();
 const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${n}.png`) }).catch((e) => console.log("  capture manquée :", n, e.message.split("\n")[0])); };
 const pick = (p) => app.evaluate(({ dialog }, r) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [r].flat() }); }, p);
-const classic = () => page.evaluate(() => localStorage.setItem("livre-lecture", JSON.stringify("classique")));
 const nav = (n) => page.locator(".side").getByRole("button", { name: n }).click();
 const until = async (what, f, ms = 15_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await new Promise((r) => setTimeout(r, 100)); } throw new Error(`${what} : ${JSON.stringify(last)}`); };
 const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.items));
 const item = async (t) => (await items()).find((i) => i.title === t);
 const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
-// cinq parts indépendants, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs, PART=folio et PART=reste
+// quatre parts indépendantes, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs et PART=reste
 const VIDEO = /^(mp4|mkv|série|anime|audiolivre)/;
 const only = process.env.PART;
-const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : name.startsWith("folio") ? "folio" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
+const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : /^(lire en écoutant|epub long)/.test(name) ? "voix" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
+const place = (re) => page.locator(".rb-pct", { hasText: re }).waitFor();
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
 try {
-  if (only !== "folio") await classic();
   await step("* accueil vide", async () => { await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
   await step("* analyse du disque", async () => {
     await nav("Disques");
@@ -160,7 +159,7 @@ try {
     await page.locator(".ap").getByRole("button", { name: "Lecture", exact: true }).click();
     await page.getByRole("button", { name: "Réduire le lecteur" }).click();
     await row("PDF").click();
-    await page.getByText("/ 12").waitFor();
+    await place(/\/ 12$/);
     const a = (await snd()).t;
     await until("les deux ensemble", async () => (await snd()).t > a + 1);
     await shot("05-lire-et-ecouter");
@@ -177,67 +176,61 @@ try {
     await until("reprise", async () => (await snd())?.t > f.position.value - 4);
     await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
   });
-  const pill = (t) => page.locator(".mg-pill em", { hasText: new RegExp(`^${t}$`) }).waitFor();
-  const still = () => until("feuille posée", async () => !(await page.locator(".mg-leaf").count()));
-  const tune = async (...names) => { await page.mouse.move(400, 300); await page.mouse.move(420, 320); await page.getByRole("button", { name: "Réglages de lecture" }).click(); for (const n of names) await page.locator(".mg-tune").getByRole("button", { name: n, exact: true }).click(); await page.getByRole("button", { name: "Réglages de lecture" }).click(); };
-  await step("manga cbz de droite à gauche, reprise, tome suivant", async () => {
+  const pill = (t) => place(new RegExp(`^${t}$`));
+  const tune = async (...names) => { await page.mouse.move(400, 300); await page.mouse.move(420, 320); await page.getByRole("button", { name: "Réglages de lecture" }).click(); for (const n of names) await page.locator(".pop-card").getByRole("button", { name: n, exact: true }).click(); await page.getByRole("button", { name: "Réglages de lecture" }).click(); };
+  const scrubTo = async (name, from, to, during) => { const s = await page.getByRole("slider", { name }).boundingBox(), x = s.x + s.width / 2; await page.mouse.move(x, s.y + s.height * from); await page.mouse.down(); await page.mouse.move(x, s.y + s.height * to, { steps: 6 }); await during?.(); await page.mouse.up(); };
+  await step("manga cbz : défilement, page par page de droite à gauche, reprise, tome suivant", async () => {
     await openSheet("Mangas", "Sora");
     await page.locator(".hero .primary").click();
-    await until("page 1", async () => page.evaluate(() => document.querySelector(".mg-side img")?.naturalWidth === 600));
-    await pill("1 / 6");
-    await page.keyboard.press("ArrowLeft"); await pill("2-3 / 6"); await still();
+    await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6 && (await page.locator(".pages.bande img").count()) >= 2);
+    await pill("1 / 6"); await page.waitForTimeout(900); await shot("06-manga");
+    await page.mouse.move(500, 400); await page.mouse.wheel(0, 1500);
+    await until("page suivante", async () => !/^1 /.test(await page.locator(".rb-pct").innerText()));
+    await tune("Une page"); await page.keyboard.press("Home"); await pill("1 / 6");
+    await until("page seule", () => page.evaluate(() => document.querySelector(".mg-side img")?.naturalWidth === 600));
+    await tune("Double"); await page.keyboard.press("ArrowLeft"); await pill("2-3 / 6");
     // la page lue en premier est à droite
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".mg-side")].map((n) => n.className.split(" ")[1])), ["r", "l"]);
-    await shot("06-manga");
+    await page.waitForTimeout(300); await shot("06-manga-double");
     await closeReader();
     await until("position", async () => (await item("Sora")).files[0].position?.value === 2);
     await page.locator(".hero .primary", { hasText: "Reprendre" }).click();
     await pill("2-3 / 6");
-    await tune("Une page"); await pill("2 / 6");
-    await page.keyboard.press("ArrowLeft"); await pill("3 / 6"); await still();
-    await tune("Double");
-    await page.keyboard.press("End"); await pill("6 / 6"); await still(); await page.keyboard.press("ArrowLeft");
-    await page.locator(".r-top", { hasText: "Tome 2" }).waitFor();
+    await page.keyboard.press("End"); await pill("6 / 6"); await page.keyboard.press("ArrowLeft");
+    await page.locator(".rb-title", { hasText: "Tome 2" }).waitFor(); await pill("1 / 6");
     await tune("Défilement");
-    await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6 && (await page.locator(".pages.bande img").count()) >= 2);
-    await page.waitForTimeout(500);
-    await page.evaluate(() => { const n = document.querySelector(".pages.bande"); n.scrollTop = n.scrollHeight * 0.55; });
+    await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6);
+    await page.waitForTimeout(600);
+    await page.evaluate(() => { document.querySelector('[data-p="3"]').scrollIntoView({ block: "center" }); });
     await pill("4 / 6");
+    // les tomes de la série sont au bord gauche
+    await page.mouse.move(500, 400); await page.getByRole("button", { name: "Sommaire" }).click();
+    await page.locator(".toc").getByRole("button", { name: "Tome 1" }).click(); await page.locator(".rb-title", { hasText: "Tome 1" }).waitFor();
     await closeReader();
     assert.equal((await item("Sora")).progress, 1);
   });
-  await step("manga en pdf : page tenue à la souris, trackpad, planche double, vignettes, pochette", async () => {
+  await step("manga en pdf : défilement, aperçu, vignettes, planche double, trackpad, zoom, pochette", async () => {
     await openSheet("Mangas", "Mizu");
     await page.locator(".hero .primary").click();
-    await until("page dessinée", async () => page.evaluate(() => document.querySelector(".mg-side img")?.naturalHeight > 800));
-    await pill("1 / 18");
-    const box = await page.locator(".mg-stage").boundingBox(), y = box.height / 2;
-    // tirer un peu puis lâcher : la page revient
-    await page.mouse.move(box.width * 0.35, y); await page.mouse.down(); await page.mouse.move(box.width * 0.42, y, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up(); await still(); await pill("1 / 18");
-    // tirer loin : elle tourne ; en route, elle suit la main
-    await page.mouse.move(box.width * 0.25, y); await page.mouse.down(); await page.mouse.move(box.width * 0.52, y, { steps: 10 });
-    assert.equal(await page.locator(".mg-leaf .mg-strip").count(), 14);
-    await page.waitForTimeout(250); await shot("06-manga-page-tenue");
-    await page.mouse.move(box.width * 0.8, y, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up(); await pill("2-3 / 18"); await still();
-    // deux doigts sur le trackpad : une page par geste, pas davantage
-    await page.mouse.move(box.width / 2, y);
-    for (let n = 0; n < 24; n++) { await page.mouse.wheel(-40, 0); await page.waitForTimeout(8); }
-    await pill("4-5 / 18"); await page.waitForTimeout(700); await pill("4-5 / 18");
-    // la page 6 est une planche double : elle prend les deux côtés
-    await page.keyboard.press("ArrowLeft"); await pill("6 / 18"); await still();
-    assert.equal(await page.locator(".mg-side img").count(), 2);
-    // clic à droite : retour en arrière
-    await page.mouse.click(box.width * 0.9, y); await pill("4-5 / 18"); await still();
-    // glisser sur les vignettes montre un aperçu, relâcher y va
-    await page.mouse.move(box.width / 2, y + 5);
-    const s = await page.getByRole("slider", { name: "Page" }).boundingBox();
-    await page.mouse.move(s.x + s.width * 0.9, s.y + 20); await page.mouse.down(); await page.mouse.move(s.x + s.width * 0.42, s.y + 20, { steps: 5 });
-    await until("aperçu", async () => (await page.locator(".mg-peek img").count()) >= 1); await page.waitForTimeout(500); await shot("06-manga-apercu");
-    await page.mouse.up(); await until("arrivée", async () => /^1[0-2]/.test(await page.locator(".mg-pill em").innerText())); await still();
+    await until("page dessinée", async () => page.evaluate(() => document.querySelector(".mg-band img")?.naturalHeight > 800));
+    await pill("1 / 18"); await page.waitForTimeout(800);
+    await page.mouse.move(500, 400);
+    await scrubTo("Page", 0.05, 0.6, async () => { await page.locator(".scrub-card img").waitFor(); await page.waitForTimeout(300); await shot("06-manga-apercu"); });
+    await until("arrivée", async () => /^1[0-2] /.test(await page.locator(".rb-pct").innerText()));
     await page.getByRole("button", { name: "Toutes les pages" }).click(); await until("vignettes", async () => (await page.locator(".mg-grid img").count()) >= 12); await page.waitForTimeout(400); await shot("06-manga-pages");
-    await page.getByRole("button", { name: "Page 17", exact: true }).click(); await until("page 17", async () => /17/.test(await page.locator(".mg-pill em").innerText())); await still();
+    await page.getByRole("button", { name: "Page 17", exact: true }).click(); await pill("17 / 18");
+    await tune("Double"); await page.keyboard.press("Home"); await pill("1 / 18");
+    const box = await page.locator(".mg-stage").boundingBox(), y = box.height / 2;
+    await page.mouse.move(box.width / 2, y);
+    // deux doigts sur le trackpad : une page par geste, pas davantage
+    for (let n = 0; n < 24; n++) { await page.mouse.wheel(-40, 0); await page.waitForTimeout(8); }
+    await pill("2-3 / 18"); await page.waitForTimeout(500); await pill("2-3 / 18");
+    await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); await pill("6 / 18");
+    // la page 6 est une planche double : elle prend les deux côtés
+    await until("planche", async () => (await page.locator(".mg-side img").count()) === 2);
+    await page.mouse.click(box.width * 0.9, y); await pill("4-5 / 18");
     await page.mouse.dblclick(box.width / 2, y); await until("zoom", async () => page.locator(".mg-lens.zoomed").count()); await page.keyboard.press("Escape"); await until("dézoom", async () => !(await page.locator(".mg-lens.zoomed").count()));
-    await page.keyboard.press("End"); await still(); await page.waitForTimeout(100); await page.keyboard.press("ArrowLeft");
+    await tune("Défilement"); await page.keyboard.press("End"); await pill("18 / 18"); await page.getByRole("button", { name: "Terminer" }).click();
     await page.getByRole("heading", { name: "Tu as fini" }).waitFor(); await shot("06-manga-fin");
     await page.locator(".mg-end").getByRole("button", { name: "Fermer" }).click();
     const i = await until("terminé", async () => { const x = await item("Mizu"); return x.files[0].position?.done && x.cover && x; });
@@ -249,96 +242,67 @@ try {
     await pill("1 / 6");
     await closeReader();
   });
-  const folio = () => page.frames().find((f) => f.url().includes("/folio/"));
-  const at3d = (f) => folio()?.evaluate(f);
-  const open3d = async () => { await until("Folio", () => at3d(() => Boolean(window.folio?.reader))); if (process.platform === "linux") await at3d(() => { window.folio.timeScale = 6; window.folio.renderer.setPixelRatio(0.6); }); return until("livre ouvert en 3D", () => at3d(() => window.folio?.reader.isOpen && window.folio.reader.phase === "reading"), 60_000); };
-  if (only === "folio" && process.platform === "linux") await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 620)); // rendu logiciel : fenêtre plus petite
-  await step("folio : pdf en 3D, page tournée, reprise, fermeture, retour au classique", async () => {
-    await page.evaluate(() => localStorage.removeItem("livre-lecture")); await openSheet("Livres", "Le Phare");
+  await step("pdf : pages, recherche, aperçu, teinte, reprise, pochette", async () => {
+    await openSheet("Livres", "Le Phare");
     await row("PDF").click();
-    await open3d(); await page.waitForTimeout(800); await shot("07-folio");
-    assert.equal(await at3d(() => window.folio.metas.length), 1);
-    assert.equal(await folio().locator("#rb-close").getAttribute("aria-label"), "Fermer le livre");
-    await at3d(() => window.folio.reader.goToPage(7));
-    await until("page enregistrée", async () => (await item("Le Phare")).files.some((f) => f.position?.total === 12 && f.position.value >= 6 && f.position.value <= 7), 20_000);
-    await page.waitForTimeout(700); await shot("07-folio-page");
-    await folio().locator("#rb-close").click({ force: true });
-    await page.locator(".reader").waitFor({ state: "detached", timeout: 20_000 });
-    await row("PDF").click(); await open3d();
-    await until("reprise à la page 7", () => at3d(() => { const r = window.folio.reader, l = 2 * r.s + r.d.from - 1; return Math.abs(l - 6.5) <= 1; }), 20_000);
-    // le fichier de l'utilisateur n'est pas recopié dans l'app
-    assert.equal(await at3d(() => new Promise((ok) => { const q = indexedDB.open("folio-library"); q.onsuccess = () => { const c = q.result.transaction("files").objectStore("files").count(); c.onsuccess = () => ok(c.result); }; })), 0);
-    await folio().locator("#classique").click({ force: true });
-    await until("classique à la même page", async () => ["6", "7"].includes(await page.locator(".pg input").inputValue()));
-    await page.getByRole("button", { name: "Livre en 3D" }).click(); await open3d();
-    await folio().locator("#rb-close").click({ force: true }); await page.locator(".reader").waitFor({ state: "detached", timeout: 20_000 });
-  });
-  await step("folio : epub mis en pages, sommaire, sans script", async () => {
-    await page.evaluate(() => localStorage.removeItem("livre-lecture")); await openSheet("Livres", "La Lande");
-    await page.locator(".hero .primary").click();
-    await open3d();
-    const b = await at3d(() => ({ pages: window.folio.metas[0].pages, author: window.folio.metas[0].author, toc: window.folio.metas[0].outline.map((o) => [o.title, o.page]) }));
-    console.log("    ", JSON.stringify(b));
-    assert.ok(b.pages >= 6 && b.pages < 40); assert.deepEqual(b.toc.map((t) => t[0]), ["Chapitre 1", "Chapitre 2", "Chapitre 3"]);
-    // le livre impose des marges nulles : les nôtres doivent tenir, sans perdre un mot
-    const dir = path.join(tmp, "data/cache/pages"), pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await readFile(path.join(dir, (await readdir(dir)).find((n) => n.endsWith(".pdf"))))), verbosity: 0 }).promise;
-    for (let n = 1; n <= doc.numPages; n++) { const p = await doc.getPage(n); assert.deepEqual(p.view.slice(2).map(Math.round), [420, 595]); for (const t of (await p.getTextContent()).items) if (t.str.trim()) { const [x, y] = t.transform.slice(4); assert.ok(y >= 49 && y <= 545 && x >= 41 && x <= 378, `page ${n} : « ${t.str} » hors des marges (${x}, ${y})`); } }
-    await at3d(() => window.folio.reader.goToPage(window.folio.metas[0].outline[1].page + 1));
-    await page.waitForTimeout(2500); await shot("08-folio-epub");
-    // un petit pincement s'annule ; agrandi pour de bon, un bouton ramène toute la page
-    const pinch = (d) => folio().evaluate((dy) => document.querySelector("canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: dy, ctrlKey: true, clientX: innerWidth / 2, clientY: innerHeight / 2, bubbles: true, cancelable: true })), d);
-    await pinch(-10); await until("agrandi", () => at3d(() => window.folio.reader.zoomTarget > 1.02)); await until("revenu", () => at3d(() => window.folio.reader.zoomTarget === 1));
-    for (let k = 0; k < 6; k++) await pinch(-10);
-    await folio().locator("#page-entiere").waitFor(); await page.waitForTimeout(600); assert.ok(await at3d(() => window.folio.reader.zoomTarget > 1.3)); await shot("08-folio-agrandi");
-    await folio().locator("#page-entiere").click({ force: true }); await until("page entière", () => at3d(() => window.folio.reader.zoomTarget === 1));
-    await folio().locator("#page-entiere").waitFor({ state: "hidden" });
-    const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.loc?.startsWith("folio:") && x.files[0].position.value > 20 && x; });
-    await folio().locator("#classique").click({ force: true });
-    await until("classique, même endroit", async () => Math.abs(parseInt(await page.locator(".pct").innerText()) - i.files[0].position.value) < 14);
-    await closeReader();
-    await page.evaluate(() => window.bridge.call("init", []));
-  });
-  await step("pdf : pages, recherche, reprise, pochette", async () => {
-    await classic(); await openSheet("Livres", "Le Phare");
-    await row("PDF").click();
-    await page.getByText("/ 12").waitFor();
+    await place(/\/ 12$/);
     await page.locator(".textLayer").first().waitFor();
-    await page.getByLabel("Chercher dans le livre").fill("Page 7");
+    await scrubTo("Position dans le livre", 0.05, 0.4, async () => { await page.locator(".scrub-card img").waitFor(); await shot("07-pdf-apercu"); });
+    await until("page 5 ou 6", async () => /^[56] /.test(await page.locator(".rb-pct").innerText()));
+    await page.getByRole("button", { name: "Chercher", exact: true }).click();
+    await page.getByLabel("Chercher dans le livre").fill("Page 9");
     await page.getByLabel("Chercher dans le livre").press("Enter");
-    await until("page 7", async () => (await page.locator(".pg input").inputValue()) === "7");
-    await shot("07-pdf");
+    await place(/^9 /);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Apparence du texte" }).click(); await page.getByRole("button", { name: "Sépia" }).click(); await page.waitForTimeout(300); await shot("07-pdf");
+    await page.keyboard.press("Escape");
     await closeReader();
-    await until("position", async () => (await item("Le Phare")).files.some((f) => f.position?.value === 7));
+    await until("position", async () => (await item("Le Phare")).files.some((f) => f.position?.value === 9));
     await row("PDF").click();
-    await until("reprise", async () => (await page.locator(".pg input").inputValue()) === "7");
+    await place(/^9 /);
     await closeReader();
   });
-  await step("epub : sans script, tourner, thème, reprise", async () => {
-    await classic();
+  await step("epub : sans script, défilement, sommaire, aperçu, recherche, apparence, reprise", async () => {
     await openSheet("Livres", "La Lande");
     await page.locator(".hero .primary").click();
     const frame = () => page.frameLocator(".epub-box iframe").first();
+    const pct = async () => parseInt(await page.locator(".rb-pct").innerText());
     await frame().getByText("Chapitre 1").waitFor();
     assert.equal(await page.evaluate(() => window.PWNED), undefined);
-    await page.getByRole("button", { name: "Sommaire" }).click();
-    await page.locator(".toc").getByRole("button", { name: "Chapitre 2" }).click();
-    await until("pourcentage", async () => parseInt(await page.locator(".pct").innerText()) > 20);
-    await page.keyboard.press("ArrowRight");
-    await page.getByLabel("Teinte").selectOption("sepia");
-    await shot("08-epub");
+    await page.waitForTimeout(900); await shot("08-epub");
+    // tout le livre défile d'un seul tenant, chapitre après chapitre
+    await page.mouse.move(600, 400);
+    await until("défilement jusqu'au chapitre 2", async () => { await page.mouse.wheel(0, 500); await page.waitForTimeout(60); return /Chapitre 2/.test(await page.locator(".rb-title").innerText()); });
+    const before = await pct(); assert.ok(before > 15, `${before} %`);
+    // plus grand : la ligne lue reste là
+    await page.getByRole("button", { name: "Apparence du texte" }).click();
+    await page.getByLabel("Taille", { exact: true }).fill("26"); await page.getByRole("button", { name: "Large", exact: true }).click(); await page.getByRole("button", { name: "Sépia" }).click();
+    await page.waitForTimeout(1500); await shot("08-epub-apparence");
+    assert.equal(await page.evaluate(() => { const d = document.querySelector(".epub-box iframe").contentDocument; return getComputedStyle(d.body).fontSize + getComputedStyle(d.body).backgroundColor; }), "26pxrgb(246, 236, 212)");
+    assert.ok(Math.abs((await pct()) - before) <= 6, `${before} % puis ${await pct()} %`);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Sommaire" }).click(); await page.waitForTimeout(300); await shot("08-epub-sommaire");
+    await page.locator(".toc").getByRole("button", { name: "Chapitre 3" }).click();
+    await until("chapitre 3", async () => /Chapitre 3/.test(await page.locator(".rb-title").innerText()) && (await pct()) > 50);
+    await scrubTo("Position dans le livre", 0.7, 0.1, async () => { await until("aperçu", async () => /Chapitre 1[\s\S]*10 %/.test(await page.locator(".scrub-card").innerText())); await shot("08-epub-apercu"); });
+    await until("retour au début", async () => (await pct()) < 25);
+    await page.getByRole("button", { name: "Chercher", exact: true }).click();
+    await page.getByLabel("Chercher dans le livre").fill("chapitre 3"); await page.getByLabel("Chercher dans le livre").press("Enter");
+    await page.locator(".hits button").first().waitFor(); await shot("08-epub-recherche"); await page.locator(".hits button").last().click();
+    await until("résultat", async () => (await pct()) > 50);
     await closeReader();
-    const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.value > 20 && x; });
+    const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.value > 50 && x; });
+    assert.ok(!i.files[0].position.done && i.files[0].position.value < 100, `fini trop tôt : ${JSON.stringify(i.files[0].position)}`);
     assert.equal(i.creator, "Inès Roy");
     await page.locator(".hero .primary").click();
-    await until("reprise", async () => parseInt(await page.locator(".pct").innerText()) > 20);
+    await until("reprise", async () => (await pct()) > 50);
     await closeReader();
   });
   const lit = () => page.evaluate(() => {
     const f = [...document.querySelectorAll(".epub-box iframe")].find((x) => x.contentWindow.CSS.highlights.has("voix"));
     if (!f) return null;
     const r = [...f.contentWindow.CSS.highlights.get("voix")][0], q = r.getClientRects()[0], a = f.getBoundingClientRect(), b = document.querySelector(".epub-box").getBoundingClientRect(), x = a.left + q.left + 2;
-    return { text: r.toString().replace(/\s+/g, " "), seen: x >= b.left && x <= b.right, x, y: a.top + q.top + q.height / 2 };
+    return { text: r.toString().replace(/\s+/g, " "), seen: x >= b.left && x <= b.right && a.top + q.top >= b.top - 2 && a.top + q.top < b.bottom, x, y: a.top + q.top + q.height / 2 };
   });
   const attach = async (title, files) => {
     await page.evaluate((t) => window.bridge.call("create", [{ kind: "livre", title: t }]), title);
@@ -347,6 +311,48 @@ try {
     await page.getByRole("button", { name: "Ajouter un fichier" }).click();
     return until("fichiers", async () => { const i = await item(title); return i.files.length === [files].flat().length && i; });
   };
+  await step("epub long : tout défile sans trou ni blocage, dans les deux sens, sauts et liens", async () => {
+    const f = path.join(tmp, "Le Long Cours.epub"); await makeLongBook(f);
+    await attach("Le Long Cours", f);
+    await page.locator(".hero .primary").click();
+    const title = () => page.locator(".rb-title > span:last-child").innerText();
+    /** Ce qu'on voit : les lignes à l'écran, et la place du premier passage. */
+    const view = () => page.evaluate(() => {
+      const b = document.querySelector(".book-scroll"), q = b.getBoundingClientRect(), out = [];
+      for (const f of b.querySelectorAll("iframe")) { const r = f.getBoundingClientRect(); if (r.bottom < q.top || r.top > q.bottom) continue; for (const n of f.contentDocument.querySelectorAll("h1, p, img, div")) { const m = n.getBoundingClientRect(); if (r.top + m.bottom > q.top && r.top + m.top < q.bottom) out.push({ t: n.textContent.slice(0, 24), y: r.top + m.top }); } }
+      const s = document.elementsFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+      return { out, blank: !out.length || !s.some((x) => x.tagName === "IFRAME"), top: b.scrollTop, end: b.scrollTop + b.clientHeight >= b.scrollHeight - 2 };
+    });
+    await page.frameLocator(".epub-box iframe").first().getByText("Étape 1, passage 1.").waitFor();
+    await page.waitForTimeout(900); await page.mouse.move(700, 450);
+    const seen = new Set(); let empty = 0, jumps = 0, v = await view();
+    const walk = async (d, max) => {
+      for (let n = 0; n < max; n++) {
+        await page.mouse.wheel(0, d); await page.waitForTimeout(20);
+        const w = await view(); if (w.blank) empty++;
+        for (const x of w.out) { const m = /^Étape (\d+)/.exec(x.t); if (m) seen.add(Number(m[1])); }
+        // un même passage ne doit jamais bouger d'un coup, plus que ce qu'on a fait défiler
+        const same = v.out.find((x) => w.out.some((z) => z.t === x.t)); if (same) { const y = w.out.find((z) => z.t === same.t).y - same.y; if (Math.abs(y + d) > Math.abs(d) + 40) jumps++; }
+        v = w; if (d > 0 && w.end) return true;
+      }
+      return false;
+    };
+    assert.ok(await walk(420, 420), "la fin n'est jamais arrivée");
+    console.log(`    descente : ${seen.size} chapitres vus, ${empty} écrans vides, ${jumps} sauts`);
+    assert.equal(seen.size, 60); assert.ok(empty <= 2 && jumps === 0);
+    empty = jumps = 0; await walk(-420, 80); console.log(`    remontée : ${empty} écrans vides, ${jumps} sauts`); assert.ok(empty <= 2 && jumps <= 1);
+    const first = async (re) => until(String(re), async () => { const w = await view(); return re.test(w.out.find((x) => x.y > 40)?.t ?? "") && w; });
+    for (const n of [48, 7, 60, 21, 2]) { await page.getByRole("button", { name: "Sommaire" }).click(); await page.locator(".toc").getByRole("button", { name: `Étape ${n}`, exact: true }).click(); await until(`étape ${n}`, async () => (await title()) === `Étape ${n}`); if (n !== 60) await first(new RegExp(`^Étape ${n}$`)); }
+    await page.getByRole("button", { name: "Sommaire" }).click(); await page.locator(".toc").getByRole("button", { name: "Étape 3", exact: true }).click(); await first(/^Étape 3$/);
+    await page.locator(".epub-box iframe").nth(await page.evaluate(() => [...document.querySelectorAll(".epub-box iframe")].findIndex((f) => f.contentDocument.querySelector("a")))).contentFrame().getByText("Voir la note").click();
+    await first(/^La note du chapitre/);
+    await until("place connue", async () => parseInt(await page.locator(".rb-pct").innerText()) > 50); await page.waitForTimeout(400);
+    const kept = (await view()).out.find((x) => x.y > 50).t;
+    await closeReader(); await page.locator(".hero .primary").click();
+    const back = await until("reprise", async () => { const w = await view(); return w.out.length && w.out.some((x) => x.t === kept) && w; });
+    assert.ok(Math.abs(back.out.findIndex((x) => x.t === kept)) <= 2, kept);
+    await closeReader();
+  });
   await step("lire en écoutant : analyse, surlignage, page qui suit, clic sur une phrase", async () => {
     const dir = path.join(tmp, "Audio");
     const truth = await makeAudiobook(dir);
@@ -388,18 +394,17 @@ try {
     await at(far.start);
     await until("la page suit", async () => { const l = await lit(); return l?.seen && (l.text === far.text || l.text === truth.filter((x) => x.part === 1).at(-1).text); });
     // tourner la page soi-même : elle ne revient pas toute seule
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(1200);
     const hid = await lit();
-    assert.ok(!hid?.seen, "la page a été reprise à l'utilisateur");
+    assert.ok(!hid?.seen, `la page a été reprise à l'utilisateur : ${JSON.stringify([hid, await page.evaluate(() => { const s = document.querySelector(".book-scroll"); return [s.scrollTop, s.clientHeight, s.scrollHeight, document.querySelector(".rb-tools").innerText]; })])}`);
     await page.getByRole("button", { name: "Suivre la voix" }).click();
     await until("retour au passage lu", async () => (await lit())?.seen);
     // l'autre fichier audio, au milieu du bloc de 5 minutes
     await page.getByRole("button", { name: "Sommaire" }).click();
     await page.locator(".toc").getByRole("button", { name: "Chapitre 4" }).click();
-    await page.getByRole("button", { name: "Sommaire" }).click();
-    const frame = page.frameLocator(".epub-box iframe").first();
+    const frame = { getByText: (t) => page.locator(".epub-box iframe").last().contentFrame().getByText(t) };
     await frame.getByText("Un dessin montrait trois rochers").waitFor();
     await frame.getByText("Un dessin montrait trois rochers").click({ position: { x: 8, y: 8 } });
     const hit = await until("clic sur une phrase", async () => { const l = await lit(); return l?.seen && /carnet noir|Un dessin|Les pages|On y parlait|Madeleine copia/.test(l.text) && l; });
@@ -415,7 +420,7 @@ try {
     await page.evaluate((x) => window.bridge.call("remove", [x]), i.id);
     assert.equal((await readdir(path.join(tmp, "biblio/sync"))).length, 0);
   });
-  await step("lire en écoutant : sommaire ouvert, choisi et refermé très vite", async () => {
+  await step("lire en écoutant : sommaire ouvert et choisi très vite", async () => {
     const dir = path.join(tmp, "Sommaire");
     await makeAudiobook(dir);
     await attach("Sommaire", path.join(dir, "Le Carnet.epub"));
@@ -435,10 +440,10 @@ try {
         await pause();
         [...document.querySelectorAll(".toc button")].find((b) => b.textContent === `Chapitre ${n}`).click();
         await pause();
-        toc().click();
       }, [k, wait]);
       await page.waitForTimeout(1300);
-      const text = await page.evaluate(() => [...document.querySelectorAll(".epub-box iframe")].map((f) => f.contentDocument.body.textContent).join(" "));
+      // seulement ce qui commence à l'écran
+      const text = await page.evaluate(() => { const b = document.querySelector(".epub-box").getBoundingClientRect(); return [...document.querySelectorAll(".epub-box iframe")].filter((f) => { const r = f.getBoundingClientRect(); return Math.abs(r.top - b.top) < b.height * 0.5; }).map((f) => f.contentDocument.body.textContent).join(" "); });
       assert.ok(text.includes(first[k]), `chapitre ${k} demandé (${wait} ms), obtenu : ${text.trim().slice(0, 50)}`);
     }
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
