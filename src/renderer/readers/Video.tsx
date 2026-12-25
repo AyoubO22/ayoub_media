@@ -70,6 +70,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const [extra, setExtra] = useState<{ id: string; title: string }[]>([]);
   const [cues, setCues] = useState<Cue[]>([]);
   const [subBusy, setSubBusy] = useState(false);
+  const opensubTried = useRef(false);
   const [delay, setDelay] = useState(0);
   const [subSize, setSubSize] = useStored("taille-st", 1);
   const [kept, setLook] = useStored<Partial<Look>>("allure-st", {});
@@ -126,6 +127,11 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
       if (wantSub && lang2(i.audio[a]?.lang ?? "") !== wantSub) {
         const list = i.subs.filter((s) => s.text && lang2(s.lang) === wantSub);
         setSub((list.find((s) => !/forc/i.test(s.title)) ?? list[0])?.id ?? "");
+      }
+      if (item.kind === "anime" && settings.openSubtitlesKey && !i.subs.some((s) => s.text && lang2(s.lang) === "fr") && !opensubTried.current) {
+        opensubTried.current = true;
+        setSubBusy(true);
+        void run(api.downloadFrenchSubtitle(item.id, file.id)).then((p) => { if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }).finally(() => setSubBusy(false));
       }
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;

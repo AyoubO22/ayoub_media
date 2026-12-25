@@ -12,6 +12,7 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
 import { whereToWatch } from "./watch.ts";
+import { downloadFrenchSubtitle, downloadWithAniCli } from "./anime.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
@@ -47,7 +48,7 @@ let settings: Settings;
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", platforms: [], country: "", updateKey: "",
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", updateKey: "",
   };
   let saved = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -414,6 +415,23 @@ const api = {
   },
   async reveal(id: string, fileId: string) { shell.showItemInFolder(await filePath(id, fileId)); },
   async openTrailer(id: string) { await shell.openExternal(await trailerOf(lib.get(id), settings)); },
+  async streamAnime(id: string, fileId?: string) {
+    const item = lib.get(id);
+    if (item.kind !== "anime") throw new Error("ani-cli est réservé aux fiches anime.");
+    const file = fileId ? item.files.find((f) => f.id === fileId) : nextFile(item);
+    if (!settings.openSubtitlesKey) throw new Error("Ajoute ta clé API OpenSubtitles dans les Réglages pour les sous-titres français.");
+    const episode = file?.episode ?? (item.progress ? item.progress + 1 : undefined);
+    const downloaded = await downloadWithAniCli(item.title, episode, cacheDir());
+    const updated = await lib.addFiles(id, [{ path: downloaded, label: episode ? `Épisode ${episode}` : path.basename(downloaded), season: file?.season, episode }]);
+    const added = updated.files.find((f) => f.path === downloaded);
+    if (!added) throw new Error("L'épisode téléchargé n'a pas pu être ajouté à la fiche.");
+    return { item: id, file: added.id };
+  },
+  async downloadFrenchSubtitle(id: string, fileId: string) {
+    const item = lib.get(id), file = item.files.find((f) => f.id === fileId);
+    if (!file) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
+    return downloadFrenchSubtitle(await filePath(id, fileId), item, file, settings.openSubtitlesKey, cacheDir());
+  },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),

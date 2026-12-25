@@ -5,6 +5,7 @@ Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, ave
 - **Bibliothèque** : recherche dans les catalogues, pochettes, note sur 5 par demi-étoiles, avis, dates, statut, favoris, étiquettes, bande-annonce et plateformes officielles où regarder en ligne, journal en calendrier à spirale, statistiques en bulles et en graphiques, dix palettes de couleurs. Vue Cover Flow ou grille.
 - **Disque dur** : l'app analyse un disque ou un dossier, regroupe les épisodes et les tomes, et rattache les fichiers aux fiches. Rien n'est déplacé ni copié.
 - **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
+- **Anime** : lancement des épisodes avec `ani-cli` ; les sous-titres français absents des fichiers locaux peuvent être récupérés automatiquement depuis OpenSubtitles avec une clé API personnelle.
 - **Épisodes** : prochain épisode à voir, avancement par saison, nouveaux épisodes et prochaines sorties sur l'accueil, suites d'anime (TVmaze et AniList), titres français avec une clé TheTVDB. L'app vérifie quand elle est ouverte.
 - **Audiolivres** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
