@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { FilePosition, FoundFile, Item, Kind } from "../shared/types.ts";
-import { KINDS, norm } from "../shared/kinds.ts";
+import { KINDS, bookProgress, norm } from "../shared/kinds.ts";
 
 export function serialize(item: Item): string {
   const { review, ...meta } = item;
@@ -174,9 +174,17 @@ export class Library {
       patch.progress = Math.round(pos.value);
       patch.total ??= item.total ?? pos.total;
     }
-    const complete = files.every((f) => f.position?.done) && (!["serie", "anime", "manga"].includes(item.kind) || files.length >= (item.total ?? 0));
+    const book = item.kind === "livre" ? bookProgress({ ...item, files }) : null;
+    const complete = book ? Math.max(book.read, book.listened) >= 1 : files.every((f) => f.position?.done) && (!["serie", "anime", "manga"].includes(item.kind) || files.length >= (item.total ?? 0));
     if (complete && !old.position?.done && item.status !== "termine") patch.status = "termine";
     return this.update(id, patch);
+  }
+
+  /** Ajoute du temps de lecture ou d'écoute à la journée en cours. */
+  async addTime(id: string, field: "readTime" | "listenTime", seconds: number): Promise<Item> {
+    const old = this.get(id)[field] ?? {};
+    const day = today();
+    return this.update(id, { [field]: { ...old, [day]: Math.round((old[day] ?? 0) + seconds) } });
   }
 
   async setDone(id: string, fileId: string, done: boolean): Promise<Item> {

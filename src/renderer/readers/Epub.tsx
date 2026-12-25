@@ -22,7 +22,7 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   const [showToc, setShowToc] = useState(false);
   const [pct, setPct] = useState(file.position?.value ?? 0);
   const [chapter, setChapter] = useState("");
-  const pos = usePosition(item, file, 3000);
+  const pos = usePosition(item, file, 3000, "readTime");
   const live = useRef({ save: pos.save, move: (_d: number) => {} });
   live.current.save = pos.save;
   const [ready, setReady] = useState(false);

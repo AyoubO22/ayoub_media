@@ -15,7 +15,7 @@ export function ComicReader({ item, file, onClose, onNext }: ReaderProps) {
   const [page, setPage] = useState(file.position && !file.position.done ? Math.max(0, file.position.value - 1) : 0);
   const [wide, setWide] = useState<Record<number, boolean>>({});
   const box = useRef<HTMLDivElement>(null);
-  const pos = usePosition(item, file, 3000);
+  const pos = usePosition(item, file, 3000, "readTime");
   const idle = useIdle(2500, false);
   const url = (i: number) => `app://local/page/${encodeURIComponent(item.id)}/${file.id}/${i}`;
 

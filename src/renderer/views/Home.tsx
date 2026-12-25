@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { FileDown, HardDrive, Play, Search } from "lucide-react";
-import { KINDS, nextFile, statusLabel } from "../../shared/kinds.ts";
+import { KINDS, nextFile, statusLabel, totalTime } from "../../shared/kinds.ts";
 import type { Item } from "../../shared/types.ts";
 import { useStore } from "../store.tsx";
-import { Card, Cover, progressOf } from "../ui.tsx";
+import { Card, Cover, progressOf, span } from "../ui.tsx";
 import { matches } from "./Shelf.tsx";
 
 const lastUse = (i: Item) => i.files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), "") || i.updatedAt;
@@ -114,6 +114,14 @@ export function Stats() {
   const rated = items.filter((i) => i.rating);
   const avg = (l: Item[]) => { const r = l.filter((i) => i.rating); return r.length ? (r.reduce((s, i) => s + i.rating!, 0) / r.length / 2).toLocaleString("fr", { maximumFractionDigits: 1 }) : "–"; };
   const top = Object.entries(items.flatMap((i) => i.genres).reduce<Record<string, number>>((m, g) => ({ ...m, [g]: (m[g] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const days = new Set(items.flatMap((i) => [...Object.entries(i.readTime ?? {}), ...(i.kind === "livre" ? Object.entries(i.listenTime ?? {}) : [])]).filter(([, s]) => s >= 60).map(([d]) => d));
+  const key = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const cursor = new Date();
+  cursor.setHours(12);
+  if (!days.has(key(cursor))) cursor.setDate(cursor.getDate() - 1); // la journée n'est pas finie : la série tient encore
+  let streak = 0;
+  for (; days.has(key(cursor)); cursor.setDate(cursor.getDate() - 1)) streak++;
+  const reading = items.reduce((s, i) => s + totalTime(i.readTime), 0), listened = items.filter((i) => i.kind === "livre").reduce((s, i) => s + totalTime(i.listenTime), 0);
   const hours = items.filter((i) => i.kind === "jeu").reduce((s, i) => s + (i.progress ?? 0), 0);
   return (
     <div className="page stats">
@@ -122,6 +130,9 @@ export function Stats() {
         <div><dt>Œuvres</dt><dd>{items.length}</dd></div>
         <div><dt>Terminées</dt><dd>{items.filter((i) => i.status === "termine").length}</dd></div>
         <div><dt>Note moyenne</dt><dd>{avg(rated)}</dd></div>
+        <div><dt>Temps de lecture</dt><dd>{span(reading)}</dd></div>
+        <div><dt>Audiolivres</dt><dd>{span(listened)}</dd></div>
+        <div><dt>Jours de lecture d'affilée</dt><dd>{streak}</dd></div>
         <div><dt>Heures de jeu</dt><dd>{Math.round(hours).toLocaleString("fr")}</dd></div>
       </dl>
       <Bars title={`Terminées en ${y}, par mois`} data={months} empty="Rien de terminé cette année-là." />

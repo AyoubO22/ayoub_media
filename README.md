@@ -5,6 +5,8 @@ Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app
 - **Bibliothèque** : recherche dans les catalogues, pochettes, note sur 5 par demi-étoiles, avis, dates, statut, favoris, étiquettes, journal par année, statistiques. Vue Cover Flow ou grille.
 - **Disque dur** : l'app analyse un disque ou un dossier, regroupe les épisodes et les tomes, et rattache les fichiers aux fiches. Rien n'est déplacé ni copié.
 - **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
+- **Audiolivres et musique** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
+- **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
 - **Lecture** : PDF, EPUB, mangas en CBZ, CBR ou dossier d'images (droite à gauche, double page, défilement).
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
 

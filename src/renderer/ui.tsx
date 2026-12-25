@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Heart, Star, X } from "lucide-react";
 import type { Item } from "../shared/types.ts";
-import { kindInfo } from "../shared/kinds.ts";
+import { bookProgress, kindInfo } from "../shared/kinds.ts";
 import { coverUrl } from "./api.ts";
 import { useStore } from "./store.tsx";
 
@@ -49,6 +49,7 @@ export function Stars({ value = 0, onChange, size = 14 }: { value?: number; onCh
 
 /** Part déjà vue ou lue, de 0 à 1. */
 export function progressOf(item: Item): number {
+  if (item.kind === "livre" && item.files.some((f) => f.position)) { const b = bookProgress(item); return Math.max(b.read, b.listened); }
   if (item.total && item.progress && item.kind !== "jeu") return Math.min(1, item.progress / item.total);
   const f = item.files.length === 1 ? item.files[0].position : undefined;
   if (f?.total) return f.done ? 1 : Math.min(1, f.value / f.total);
@@ -108,4 +109,5 @@ export function Field({ label, value, onSave, type = "text", placeholder }: { la
   const [text, set, flush] = useDraft(value, onSave);
   return <label className="field"><span>{label}</span><input type={type} value={text} placeholder={placeholder} min={type === "number" ? 0 : undefined} onChange={(e) => set(e.target.value)} onBlur={flush} /></label>;
 }
+export const span = (s: number) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 export const frDate = (d: string) => new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString("fr", { day: "numeric", month: "long", year: "numeric" });

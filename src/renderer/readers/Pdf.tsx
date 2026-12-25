@@ -23,7 +23,7 @@ export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) 
   const [showToc, setShowToc] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState("");
-  const pos = usePosition(item, file, 3000);
+  const pos = usePosition(item, file, 3000, "readTime");
   const save = useRef(pos.save);
   save.current = pos.save;
 

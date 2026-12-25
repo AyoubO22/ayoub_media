@@ -43,6 +43,7 @@ export async function makeDisk(root) {
   const tone = (s, f) => ["-f", "lavfi", "-i", `sine=frequency=${f}:duration=${s}`];
   const srt = Array.from({ length: 60 }, (_, i) => { const t = (x) => `00:0${Math.floor(x / 60)}:${String(x % 60).padStart(2, "0")},000`; return `${i + 1}\n${t(i)} --> ${t(i + 1)}\nsous-titre numéro ${i}\n`; }).join("\n");
   await writeFile(d("subs.srt"), srt);
+  await writeFile(d("chap.txt"), ";FFMETADATA1\n" + ["La côte", "La lampe", "Le retour"].map((t, i) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${i * 30000}\nEND=${(i + 1) * 30000}\ntitle=${t}\n`).join(""));
   const x264 = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"];
   await Promise.all([
     ff(...src(60), ...tone(60, 440), ...x264, "-c:a", "aac", "-movflags", "+faststart", d("Films/La Traversée (2019).mp4")),
@@ -52,10 +53,11 @@ export async function makeDisk(root) {
       "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre", "-metadata:s:s:0", "language=fre", "-metadata:s:s:0", "title=Complets", d("Films/Orage.Lointain.2021.MULTi.1080p.x265.mkv")),
     ...[1, 2].map((n) => ff(...src(30), ...tone(30, 440), ...x264, "-g", "120", "-c:a", "ac3", d(`Séries/Nuit Blanche/Saison 1/Nuit.Blanche.S01E0${n}.720p.mkv`))),
     ff(...src(20), ...tone(20, 440), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-c:a", "aac", d("Anime/[Groupe] Hoshi - 03 [1080p].mkv")),
+    ff(...tone(90, 220), "-f", "ffmetadata", "-i", d("chap.txt"), "-map", "0:a", "-map_chapters", "1", "-c:a", "aac", "-f", "mp4", d("Livres/Le Phare (1998).m4b")),
     ff(...tone(20, 330), "-c:a", "libmp3lame", d("Musique/Rivage/01 Marée.mp3")),
     ff("-f", "lavfi", "-i", "testsrc2=size=600x900:rate=1:duration=6", "-q:v", "4", d("Mangas/Kaze/p%02d.jpg")),
   ]);
-  await rm(d("subs.srt"));
+  await rm(d("subs.srt")); await rm(d("chap.txt"));
   // un .srt voisin en Windows-1252, comme on en trouve partout
   await writeFile(d("Films/La Traversée (2019).fr.srt"), Buffer.from("1\n00:00:00,000 --> 00:00:59,000\nÉté à la forêt\n", "latin1"));
   await writeFile(d("Films/._La Traversée (2019).mp4"), "doublure exFAT");

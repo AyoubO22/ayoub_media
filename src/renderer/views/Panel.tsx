@@ -3,10 +3,10 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { Check, Circle, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
-import { KINDS, STATUSES, kindInfo, nextFile, readerFor, statusLabel } from "../../shared/kinds.ts";
+import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Cover, Dialog, Field, Stars, useDraft } from "../ui.tsx";
+import { Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
 export function Panel() {
@@ -71,6 +71,7 @@ function Sheet({ item }: { item: Item }) {
           <Field label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, avec Lina…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} />
         </div>
 
+        <Tracking item={item} />
         <Review value={item.review} onSave={(review) => set({ review })} />
 
         <section>
@@ -97,6 +98,21 @@ function Sheet({ item }: { item: Item }) {
       )}
     </>
   );
+}
+
+/** Où j'en suis dans un livre ou un manga : part lue, temps passé, temps restant estimé. */
+function Tracking({ item }: { item: Item }) {
+  if (item.kind !== "livre" && item.kind !== "manga") return null;
+  const b = bookProgress(item);
+  const read = totalTime(item.readTime), heard = totalTime(item.listenTime);
+  const paper = !b.read && item.progress && item.total ? Math.min(1, item.progress / item.total) : 0;
+  const part = item.kind === "livre" ? b.read || paper : 0;
+  const row = (label: string, p: number, time: number, unit: string) => (
+    <div className="track-row"><b>{label}</b>{p > 0 ? <><span className="bar"><i style={{ width: `${p * 100}%` }} /></span><span>{Math.round(p * 100)} %</span></> : <><span /><span /></>}
+      <small>{[time >= 30 && `${span(time)} ${unit}`, p > 0.05 && p < 1 && time >= 600 && `environ ${span((time * (1 - p)) / p)} restantes`].filter(Boolean).join(", ")}</small></div>
+  );
+  if (!part && !read && !heard && !b.listened) return null;
+  return <section><h2>Suivi</h2>{(part > 0 || read > 0) && row("Lecture", part, read, "de lecture")}{(b.listened > 0 || heard > 0) && row("Écoute", b.listened, heard, "d'écoute")}</section>;
 }
 
 export function Menu({ entries, label = "Plus d'actions" }: { entries: [React.ReactNode, string, () => void][]; label?: string }) {

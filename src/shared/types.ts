@@ -47,6 +47,9 @@ export interface Item {
   steamId?: string;
   source?: { catalog: string; id: string; url?: string };
   files: MediaFile[];
+  /** secondes passées par jour : { "2026-12-25": 1800 } */
+  readTime?: Record<string, number>;
+  listenTime?: Record<string, number>;
   addedAt: string;
   updatedAt: string;
   /** corps du fichier markdown */
@@ -112,5 +115,8 @@ export interface VideoInfo {
   /** l'image peut être copiée sans réencodage */
   copyVideo: boolean;
 }
+
+export interface Chapter { start: number; title: string }
+export interface AudioPart { id: string; duration: number; direct: boolean; chapters: Chapter[] }
 
 export type ReaderType = "video" | "audio" | "pdf" | "epub" | "comic" | "external";

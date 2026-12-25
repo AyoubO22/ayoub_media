@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Library } from "../src/main/library.ts";
+import { bookProgress } from "../src/shared/kinds.ts";
 
 test("cycle complet d'une fiche", async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "am-"));
@@ -40,4 +41,22 @@ test("cycle complet d'une fiche", async (t) => {
   await again.update(b.id, { kind: "anime" });
   assert.ok((await readdir(path.join(dir, "items/anime"))).includes(`${b.id}.md`));
   assert.ok(!(await readdir(path.join(dir, "items/film"))).includes(`${b.id}.md`));
+});
+
+test("livre avec ebook et audiolivre", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "am-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const lib = new Library(dir);
+  await lib.load();
+  const b = await lib.create({ kind: "livre", title: "Phare" });
+  let it = await lib.addFiles(b.id, [{ path: "/x/a.epub", label: "EPUB" }, { path: "/x/1.mp3", label: "1" }, { path: "/x/2.mp3", label: "2" }]);
+  const id = (l: string) => it.files.find((f) => f.label === l)!.id;
+  it = await lib.savePosition(b.id, id("1"), { value: 60, total: 60, done: true });
+  assert.equal(it.status, "encours");
+  assert.deepEqual(bookProgress(it), { read: 0, listened: 0.5 });
+  it = await lib.savePosition(b.id, id("2"), { value: 60, total: 60, done: true });
+  assert.equal(it.status, "termine"); // écouté en entier, même sans ouvrir l'epub
+  await lib.addTime(b.id, "readTime", 40.4);
+  it = await lib.addTime(b.id, "readTime", 20);
+  assert.deepEqual(Object.values(it.readTime!), [60]);
 });

@@ -10,6 +10,7 @@ import { Prefs } from "./views/Prefs.tsx";
 import { Panel } from "./views/Panel.tsx";
 import { AddDialog } from "./views/Add.tsx";
 import { VideoPlayer } from "./readers/Video.tsx";
+import { AudioPlayer } from "./readers/Audio.tsx";
 import { ComicReader } from "./readers/Comic.tsx";
 const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
 const EpubReader = lazy(() => import("./readers/Epub.tsx"));
@@ -49,7 +50,7 @@ function Reader() {
   return (
     <div className="reader" key={file.id}>
       <Suspense fallback={null}>
-        {type === "video" || type === "audio" ? <VideoPlayer {...props} /> : type === "comic" ? <ComicReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
+        {type === "video" ? <VideoPlayer {...props} /> : type === "comic" ? <ComicReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
       </Suspense>
     </div>
   );
@@ -57,9 +58,10 @@ function Reader() {
 function External({ onOpen }: { onOpen(): void }) { useEffect(onOpen, []); return null; }
 
 function Shell() {
-  const { view, query, adding, playing, libraryError, refresh, run } = useStore();
+  const { view, query, adding, playing, listening, byId, libraryError, refresh, run } = useStore();
+  const heard = listening && byId.get(listening.item);
   return (
-    <>
+    <div className={heard ? "shell heard" : "shell"}>
       <div className="app" inert={Boolean(playing)}>
         <Side />
         <main>
@@ -71,7 +73,8 @@ function Shell() {
         {adding && <AddDialog />}
       </div>
       <Reader />
-    </>
+      {heard && <AudioPlayer key={heard.id} item={heard} fileId={listening.file} />}
+    </div>
   );
 }
 export const App = () => <StoreProvider><Shell /></StoreProvider>;

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings } from "../shared/types.ts";
+import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings } from "../shared/types.ts";
 import { KINDS, extOf, norm, readerFor } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
@@ -304,7 +304,18 @@ const api = {
     return p ? { id: `f${p}`, title: path.basename(p) } : null;
   },
   async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
-  releaseFiles() { closeComics(); ff.stopAllStreams(); },
+  /** Durée et chapitres de toutes les parties audio d'une fiche. */
+  async audioParts(id: string): Promise<AudioPart[]> {
+    const files = lib.get(id).files.filter((f) => readerFor(f.path) === "audio" && existsSync(f.path));
+    const out: AudioPart[] = [];
+    for (let i = 0; i < files.length; i += 4) out.push(...await Promise.all(files.slice(i, i + 4).map(async (f) => {
+      const p = await ff.probe(f.path);
+      return { id: f.id, duration: p.duration, chapters: p.chapters, direct: ["aac", "mp3", "opus", "vorbis", "flac"].includes(p.audio[0]?.codec) || /^pcm_/.test(p.audio[0]?.codec ?? "") };
+    })));
+    return out;
+  },
+  addTime: (id: string, field: "readTime" | "listenTime", seconds: number) => lib.addTime(id, field, seconds),
+  releaseFiles() { closeComics(); },
   fullscreen: (on: boolean) => win?.setFullScreen(on),
 };
 export type Api = typeof api;

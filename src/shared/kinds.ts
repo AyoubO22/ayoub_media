@@ -48,5 +48,16 @@ export function nextFile(item: Item) {
   return item.files.slice(lastDone + 1).find((f) => !f.position?.done) ?? item.files[0];
 }
 
+const share = (f?: Item["files"][number]) => (!f?.position ? 0 : f.position.done ? 1 : f.position.total ? Math.min(1, f.position.value / f.position.total) : 0);
+/** Avancement d'un livre : l'ebook et l'audiolivre sont deux façons de lire le même texte. */
+export function bookProgress(item: Item) {
+  const audio = item.files.filter((f) => readerFor(f.path) === "audio");
+  const text = item.files.filter((f) => readerFor(f.path) !== "audio");
+  const mean = (l: Item["files"]) => (l.length ? l.reduce((s, f) => s + share(f), 0) / l.length : 0);
+  // plusieurs formats du même texte (pdf et epub) : le plus avancé compte
+  return { read: Math.max(0, ...text.map(share)), listened: mean(audio) };
+}
+export const totalTime = (m?: Record<string, number>) => Object.values(m ?? {}).reduce((a, b) => a + b, 0);
+
 export const norm = (s: string) =>
   s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();

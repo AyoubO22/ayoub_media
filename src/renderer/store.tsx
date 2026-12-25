@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Item, Kind, Root, Settings } from "../shared/types.ts";
+import { readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
 
 export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
@@ -10,6 +11,7 @@ interface Store {
   view: View; go(v: View): void; query: string; setQuery(q: string): void;
   openId: string | null; open(id: string | null): void;
   playing: { item: string; file: string } | null; play(p: { item: string; file: string } | null): void;
+  listening: { item: string; file: string } | null; listen(p: { item: string; file: string } | null): void;
   adding: Kind | null; add(k: Kind | null): void;
   toast(msg: string, bad?: boolean): void;
   /** lance une action et affiche son erreur éventuelle */
@@ -28,6 +30,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [query, setQuery] = useState("");
   const [openId, open] = useState<string | null>(null);
   const [playing, setPlaying] = useState<Store["playing"]>(null);
+  const [listening, listen] = useState<Store["listening"]>(null);
+  const itemsRef = useRef(byId);
+  itemsRef.current = byId;
   const [adding, add] = useState<Kind | null>(null);
   const [toasts, setToasts] = useState<{ id: number; msg: string; bad: boolean }[]>([]);
   const viewRef = useRef(view);
@@ -51,7 +56,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
   const play = useCallback((p: Store["playing"]) => {
     if (!p) { setPlaying(null); void api.releaseFiles(); return; }
-    void run(api.checkFile(p.item, p.file)).then((ok) => { if (ok) setPlaying(p); });
+    void run(api.checkFile(p.item, p.file)).then((ok) => { if (!ok) return;
+      const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file);
+      const type = f && readerFor(f.path);
+      if (type === "audio") { listen(p); return; }
+      if (type === "video") listen(null); // pas deux sons à la fois
+      setPlaying(p);
+    });
   }, [run]);
   const save = useCallback(async (patch: Partial<Settings>) => {
     const settings = await api.setSettings(patch);
@@ -89,7 +100,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const items = useMemo(() => [...byId.values()], [byId]);
   if (!data) return null;
   return (
-    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, adding, add, toast, run, save, refresh }}>
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, adding, add, toast, run, save, refresh }}>
       {children}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
     </Ctx.Provider>

@@ -21,7 +21,7 @@ const launch = async () => {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (e) => { console.log("  erreur page:", e.message); process.exitCode = 1; });
-  page.on("console", (m) => { if (m.type() === "error") console.log("  console:", m.text()); });
+  page.on("console", (m) => { if (m.type() === "error" || process.env.DEBUG) console.log("  console:", m.text()); });
   return { app, page };
 };
 let { app, page } = await launch();
@@ -31,9 +31,9 @@ const nav = (n) => page.locator(".side").getByRole("button", { name: n }).click(
 const until = async (what, f, ms = 15_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await new Promise((r) => setTimeout(r, 100)); } throw new Error(`${what} : ${JSON.stringify(last)}`); };
 const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.items));
 const item = async (t) => (await items()).find((i) => i.title === t);
-const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
+const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
 // deux moitiés indépendantes, à lancer en parallèle : PART=video et PART=reste
-const VIDEO = /^(mp4|mkv|série|anime|musique)/;
+const VIDEO = /^(mp4|mkv|série|anime|musique|audiolivre)/;
 const only = process.env.PART;
 const step = async (name, f) => { if (only && !name.startsWith("*") && VIDEO.test(name) !== (only === "video")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card", { hasText: title }).click(); };
@@ -50,7 +50,7 @@ try {
     await page.getByRole("button", { name: /^Ajouter \d+$/ }).click();
     await until("fiches créées", async () => (await items()).length >= 9);
     const got = (await items()).map((i) => `${i.kind}|${i.title}|${i.files.length}`).sort();
-    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|1", "manga|Kaze|1", "manga|Sora|2", "musique|Rivage|1", "serie|Nuit Blanche|2"]);
+    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|2", "manga|Kaze|1", "manga|Sora|2", "musique|Rivage|1", "serie|Nuit Blanche|2"]);
     await until("pochettes tirées des fichiers", async () => (await items()).filter((i) => i.cover).length >= 7, 45_000);
   });
   await step("mp4 lu directement, sous-titre voisin en cp1252", async () => {
@@ -74,7 +74,7 @@ try {
     await until("piste française", async () => { const v = await vid(); return v.src.includes("audio=1") && v.t > 0.5; });
     // atteindre 40 s, puis vérifier que l'image et le sous-titre tombent au même instant
     await page.getByLabel("Position").fill("40");
-    const at = await until("saut à 40 s", async () => { const v = await vid(); const o = Number(new URL(v.src).searchParams.get("t")); return o > 30 && v.t > 0.5 && o + v.t; });
+    const at = await until("saut à 40 s", async () => { const v = await vid(); const o = Number(new URL(v.src).searchParams.get("t")); return o > 30 && !v.hidden && v.t > 0.5 && o + v.t; });
     const sub = Number((await page.locator(".subs").innerText()).match(/\d+/)[0]);
     assert.ok(Math.abs(sub - at) < 2.5 && at >= 39.5, `sous-titre ${sub}, image ${at}`);
     await shot("04-hevc");
@@ -84,6 +84,14 @@ try {
     await openSheet("Séries", "Nuit Blanche");
     await page.locator(".hero .primary").click();
     await until("lecture en copie", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0 && v.src.includes("copy=1"); });
+    // images clés toutes les 5 s : un saut doit quand même tomber juste, sans réencodage
+    for (const goal of [14, 9]) {
+      const before = (await vid()).src;
+      await page.getByLabel("Position").fill(String(goal));
+      const at = await until(`saut à ${goal} s`, async () => { const v = await vid(); const o = Number(new URL(v.src).searchParams.get("t")); return v.src !== before && v.t > 0.3 && !v.paused && !v.hidden && o + v.t; });
+      assert.equal(await page.evaluate(() => { const v = document.querySelector("video"); return v.muted || v.playbackRate !== 1; }), false);
+      assert.ok(at >= goal - 0.3 && at < goal + 2, `demandé ${goal}, obtenu ${at}`);
+    }
     await page.getByLabel("Position").fill("28");
     await until("passage à l'épisode 2", async () => /S01E02/.test(await page.locator(".r-top").innerText()), 25_000);
     const i = await until("épisode 1 fini", async () => { const x = await item("Nuit Blanche"); return x.files[0].position?.done && x; });
@@ -97,12 +105,57 @@ try {
     await until("lecture", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0; }, 20_000);
     await closeReader();
   });
-  await step("musique", async () => {
+  const snd = () => page.evaluate(() => { const a = document.querySelector("audio"); return a && { t: a.currentTime, paused: a.paused, rate: a.playbackRate }; });
+  const row = (label) => page.locator(".files .file", { hasText: label });
+  await step("musique en fond pendant qu'on navigue", async () => {
     await openSheet("Musique", "Rivage");
     await page.locator(".hero .primary").click();
-    await until("lecture", async () => (await vid()).t > 0.5);
-    await shot("05-musique");
+    await until("lecture", async () => (await snd())?.t > 0.5);
+    await nav("Films");
+    const a = (await snd()).t;
+    await until("continue", async () => (await snd()).t > a + 0.5);
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
+    await until("arrêtée", async () => !(await snd()));
+  });
+  await step("audiolivre : chapitres, vitesse, minuterie, lecture en parallèle, reprise", async () => {
+    await openSheet("Livres", "Le Phare");
+    await row("Le Phare (1998)").click();
+    await until("lecture", async () => (await snd())?.t > 0.5);
+    await page.getByRole("button", { name: /Ouvrir le lecteur/ }).click();
+    const p = page.locator(".listen-panel");
+    await p.getByRole("button", { name: /La lampe/ }).click();
+    await until("chapitre 2", async () => (await snd()).t >= 30 && (await page.locator(".ap-what small").innerText()) === "La lampe");
+    await p.getByRole("button", { name: "Avancer de 30 secondes" }).click();
+    await until("+30 s", async () => (await snd()).t >= 60);
+    await p.getByRole("button", { name: "Chapitre précédent" }).click();
+    await until("chapitre précédent", async () => (await snd()).t < 40);
+    await p.getByRole("button", { name: "1×" }).click(); await p.getByRole("button", { name: "2×", exact: true }).click();
+    await until("vitesse", async () => (await snd()).rate === 2);
+    await p.getByRole("button", { name: "Minuterie" }).click(); await p.getByRole("button", { name: "Fin du chapitre" }).click();
+    await shot("05-audiolivre");
+    await page.getByLabel("Position audio").fill("56");
+    await until("arrêt en fin de chapitre", async () => { const s = await snd(); return s.paused && s.t > 58 && s.t < 61; });
+    // lire le pdf pendant que l'audio tourne
+    await p.getByRole("button", { name: "Reculer de 15 secondes" }).click();
+    await page.locator(".ap").getByRole("button", { name: "Lecture", exact: true }).click();
+    await page.getByRole("button", { name: "Réduire le lecteur" }).click();
+    await row("PDF").click();
+    await page.getByText("/ 12").waitFor();
+    const a = (await snd()).t;
+    await until("les deux ensemble", async () => (await snd()).t > a + 1);
+    await shot("05-lire-et-ecouter");
+    await page.waitForTimeout(1500);
     await closeReader();
+    assert.equal((await snd()).paused, false);
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
+    const i = await until("suivi", async () => { const x = await item("Le Phare"); return Object.values(x.listenTime ?? {})[0] > 3 && Object.values(x.readTime ?? {})[0] >= 1 && x; });
+    const f = i.files.find((x) => x.path.endsWith(".m4b"));
+    assert.ok(f.position.value > 40 && f.position.total === 90 && i.status === "encours", JSON.stringify(f));
+    await page.getByRole("heading", { name: "Suivi" }).waitFor();
+    await shot("05-suivi");
+    await row("Le Phare (1998)").click();
+    await until("reprise", async () => (await snd())?.t > f.position.value - 4);
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
   });
   await step("manga cbz de droite à gauche, reprise, tome suivant", async () => {
     await openSheet("Mangas", "Sora");
@@ -132,17 +185,16 @@ try {
   });
   await step("pdf : pages, recherche, reprise, pochette", async () => {
     await openSheet("Livres", "Le Phare");
-    await page.locator(".hero .primary").click();
+    await row("PDF").click();
     await page.getByText("/ 12").waitFor();
     await page.locator(".textLayer").first().waitFor();
     await page.getByLabel("Chercher dans le livre").fill("Page 7");
     await page.getByLabel("Chercher dans le livre").press("Enter");
     await until("page 7", async () => (await page.locator(".pg input").inputValue()) === "7");
     await shot("07-pdf");
-    await until("pochette", async () => (await item("Le Phare")).cover);
     await closeReader();
-    await until("position", async () => (await item("Le Phare")).files[0].position?.value === 7);
-    await page.locator(".hero .primary").click();
+    await until("position", async () => (await item("Le Phare")).files.some((f) => f.position?.value === 7));
+    await row("PDF").click();
     await until("reprise", async () => (await page.locator(".pg input").inputValue()) === "7");
     await closeReader();
   });

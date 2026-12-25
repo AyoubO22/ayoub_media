@@ -20,6 +20,22 @@ const clock = (s: number) => {
   const m = String(Math.floor((s % 3600) / 60)), sec = String(s % 60).padStart(2, "0");
   return s >= 3600 ? `${Math.floor(s / 3600)}:${m.padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 };
+/** Une copie démarre à l'image clé, parfois 10 s trop tôt, et un flux ne permet pas de sauter dedans :
+    on passe ces secondes en accéléré, sans son et sans les montrer. */
+async function catchUp(v: HTMLVideoElement, by: number, live: () => boolean, restore: () => void) {
+  if (by < 0.3) return;
+  v.style.visibility = "hidden";
+  v.muted = true;
+  v.playbackRate = 16;
+  try {
+    await v.play();
+    const stop = performance.now() + 8000;
+    while (live() && !v.error && !v.ended && v.currentTime < by - 0.15 && performance.now() < stop) await new Promise((r) => setTimeout(r, 10));
+  } finally {
+    restore();
+    v.style.visibility = "";
+  }
+}
 type Mode = "direct" | "copy" | "h264";
 
 export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
@@ -41,6 +57,8 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const [volume, setVolume] = useStored("volume", 1);
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useStored("vitesse", 1);
+  const wish = useRef({ muted, speed });
+  wish.current = { muted, speed };
   const [sub, setSub] = useState("");
   const [extra, setExtra] = useState<{ id: string; title: string }[]>([]);
   const [cues, setCues] = useState<Cue[]>([]);
@@ -67,16 +85,20 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
         v.src = fileUrl(item.id, file.id);
         v.currentTime = t;
       } else {
+        setTarget(t);
         const s = await api.prepareStream(item.id, file.id, { sid: sid.current, t, audio: a, copy: m === "copy" });
         if (me !== turn.current) return;
         offsetRef.current = s.offset;
         setOffset(s.offset);
         v.src = s.url;
+        await catchUp(v, t - s.offset, () => me === turn.current, () => { v.muted = wish.current.muted; v.playbackRate = wish.current.speed; });
+        if (me !== turn.current) return;
       }
       setTarget(null);
       await v.play();
     } catch (e) {
       // « AbortError » : une autre lecture a pris la place
+      if (me === turn.current) setTarget(null);
       if (me === turn.current && (e as Error).name !== "AbortError" && !v.error) setError((e as Error).message);
     }
   }, [item.id, file.id]);

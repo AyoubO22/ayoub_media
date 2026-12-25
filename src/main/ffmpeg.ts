@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import path from "node:path";
-import type { SubTrack, Track, VideoInfo } from "../shared/types.ts";
+import type { Chapter, SubTrack, Track, VideoInfo } from "../shared/types.ts";
 import { extOf } from "../shared/kinds.ts";
 
 let bin = "ffmpeg";
@@ -31,21 +31,24 @@ export interface Probe {
   video?: { codec: string; tenBit: boolean };
   audio: Track[];
   subs: SubTrack[];
+  chapters: Chapter[];
 }
 
 /** Lit la description que ffmpeg donne d'un fichier. */
 export function parseProbe(text: string): Probe {
   const d = text.match(/Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/);
-  const probe: Probe = { duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, audio: [], subs: [] };
-  let last: Track | null = null;
+  const probe: Probe = { duration: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : 0, audio: [], subs: [], chapters: [] };
+  let last: { title: string } | null = null;
   for (const line of text.split("\n")) {
+    const c = line.match(/^\s+Chapter #\d+:\d+: start (-?[\d.]+)/);
+    if (c) { const ch: Chapter = { start: Math.max(0, +c[1]), title: "" }; probe.chapters.push(ch); last = ch; continue; }
     const m = line.match(/^\s+Stream #0:(\d+)(?:\[0x[0-9a-f]+\])?(?:\((\w+)\))?: (Video|Audio|Subtitle|Data|Attachment): (\w+)(.*)/);
     if (m) {
       last = null;
       const [, idx, lang = "", type, codec, rest] = m;
       const base = { lang: lang === "und" ? "" : lang, title: "", codec, isDefault: rest.includes("(default)") };
       if (type === "Video" && !rest.includes("(attached pic)") && !probe.video) probe.video = { codec, tenBit: /p1[02](le|be)/.test(rest) };
-      if (type === "Audio") probe.audio.push((last = { ...base, index: probe.audio.length }));
+      if (type === "Audio") { const a: Track = { ...base, index: probe.audio.length }; probe.audio.push(a); last = a; }
       if (type === "Subtitle") {
         const s: SubTrack = { ...base, index: probe.subs.length, id: `e${idx}`, text: TEXT_SUBS.has(codec) };
         probe.subs.push(s);
