@@ -132,7 +132,7 @@ try {
   });
   await step("anime h264 10 bits", async () => {
     await openSheet("Anime", "Hoshi");
-    await page.locator(".hero .primary").click();
+    await page.getByRole("button", { name: /^Ouvrir/ }).click();
     await until("lecture", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0; }, 20_000);
     await closeReader();
   });
