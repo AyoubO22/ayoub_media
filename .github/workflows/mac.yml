@@ -34,6 +34,10 @@ jobs:
         continue-on-error: true # une panne d'un site ne doit pas empêcher de fabriquer l'app
         run: node test/live.ts
         env: { GH_CLE: "${{ github.token }}" }
+      - name: Page de connexion de Steam
+        if: matrix.arch == 'arm64'
+        continue-on-error: true
+        run: npx electron test/steam.mjs
       - run: npm run dist -- --${{ matrix.arch }} -c.extraMetadata.version=1.0.${{ github.run_number }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
