@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Item, Kind, Root, Settings } from "../shared/types.ts";
 import { readerFor } from "../shared/kinds.ts";
+import type { SyncState } from "../shared/sync.ts";
 import { api, bridge } from "./api.ts";
 
 export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
@@ -11,7 +12,9 @@ interface Store {
   view: View; go(v: View): void; query: string; setQuery(q: string): void;
   openId: string | null; open(id: string | null): void;
   playing: { item: string; file: string } | null; play(p: { item: string; file: string } | null): void;
-  listening: { item: string; file: string } | null; listen(p: { item: string; file: string } | null): void;
+  listening: { item: string; file: string; at?: number } | null; listen(p: { item: string; file: string; at?: number } | null): void;
+  /** analyse vocale en cours */
+  voice: { item: string; state: SyncState } | null;
   adding: Kind | null; add(k: Kind | null): void;
   toast(msg: string, bad?: boolean): void;
   /** lance une action et affiche son erreur éventuelle */
@@ -31,6 +34,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [openId, open] = useState<string | null>(null);
   const [playing, setPlaying] = useState<Store["playing"]>(null);
   const [listening, listen] = useState<Store["listening"]>(null);
+  const [voice, setVoice] = useState<Store["voice"]>(null);
   const itemsRef = useRef(byId);
   itemsRef.current = byId;
   const [adding, add] = useState<Kind | null>(null);
@@ -80,13 +84,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       if (name === "roots") setRoots(d);
       if (name === "enrich") setEnrich(d);
+      if (name === "sync") {
+        setVoice(d.state?.state === "encours" ? d : null);
+        const title = itemsRef.current.get(d.item)?.title;
+        if (d.state?.state === "pret") toast(`« ${title} » est prêt à lire en écoutant.`);
+        else if (d.state?.error) toast(d.state.error, true);
+      }
       if (name === "go") {
         if (d === "ajouter") add(["accueil", "journal", "stats", "disques", "reglages"].includes(viewRef.current) ? "film" : (viewRef.current as Kind));
         else if (d === "recherche") document.querySelector<HTMLInputElement>("#recherche")?.focus();
         else go(d);
       }
     });
-  }, [refresh, go]);
+  }, [refresh, go, toast]);
 
   const theme = data?.settings.theme;
   useEffect(() => {
@@ -100,7 +110,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const items = useMemo(() => [...byId.values()], [byId]);
   if (!data) return null;
   return (
-    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, adding, add, toast, run, save, refresh }}>
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, adding, add, toast, run, save, refresh }}>
       {children}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
     </Ctx.Provider>

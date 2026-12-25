@@ -9,6 +9,7 @@ import { extOf } from "../shared/kinds.ts";
 
 let bin = "ffmpeg";
 export const setFfmpeg = (p: string) => { bin = p; };
+export const ffmpegPath = () => bin;
 
 function run(args: string[], input?: Uint8Array): Promise<{ code: number; out: Buffer; err: string }> {
   return new Promise((resolve, reject) => {

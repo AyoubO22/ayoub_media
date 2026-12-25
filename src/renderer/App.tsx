@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
 import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api } from "./api.ts";
@@ -18,7 +18,7 @@ const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2, musique: Disc3 };
 
 function Side() {
-  const { view, go, items, query, setQuery, enrich } = useStore();
+  const { view, go, items, query, setQuery, enrich, voice, byId } = useStore();
   const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}><Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
   return (
     <nav className="side" aria-label="Navigation">
@@ -32,6 +32,7 @@ function Side() {
       {link("stats", "Statistiques", BarChart3)}
       {link("disques", "Disques", HardDrive)}
       {link("reglages", "Réglages", Gear)}
+      {voice && <div className="enrich" role="status"><small>{voice.state.phase === "modele" ? "Modèle vocal" : "Analyse de la voix"}, {Math.floor(voice.state.part * 100)} %</small><b>{byId.get(voice.item)?.title}</b><span className="bar"><i style={{ width: `${voice.state.part * 100}%` }} /></span></div>}
       {enrich && <div className="enrich" role="status"><small>Fiche {enrich.done + 1} sur {enrich.total}</small><b>{enrich.title}</b><span className="bar"><i style={{ width: `${(enrich.done / enrich.total) * 100}%` }} /></span></div>}
     </nav>
   );
@@ -57,8 +58,16 @@ function Reader() {
 }
 function External({ onOpen }: { onOpen(): void }) { useEffect(onOpen, []); return null; }
 
+/** Un lecteur qui plante se ferme, sans emporter le reste de l'app. */
+class Guard extends Component<{ onError(): void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.onError(); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
 function Shell() {
-  const { view, query, adding, playing, listening, byId, libraryError, refresh, run } = useStore();
+  const { view, query, adding, playing, play, toast, listening, byId, libraryError, refresh, run } = useStore();
   const heard = listening && byId.get(listening.item);
   return (
     <div className={heard ? "shell heard" : "shell"}>
@@ -72,8 +81,8 @@ function Shell() {
         <Panel />
         {adding && <AddDialog />}
       </div>
-      <Reader />
-      {heard && <AudioPlayer key={heard.id} item={heard} fileId={listening.file} />}
+      <Guard key={playing?.file ?? ""} onError={() => { play(null); toast("Le lecteur a rencontré un problème et s'est fermé.", true); }}><Reader /></Guard>
+      {heard && <AudioPlayer key={heard.id + (listening.file.split("~")[1] === undefined ? "" : listening.file.split("~")[0])} item={heard} fileId={listening.file} at={listening.at} />}
     </div>
   );
 }

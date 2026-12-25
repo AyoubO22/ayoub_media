@@ -3,6 +3,7 @@ import ePub, { type Book, type NavItem, type Rendition } from "epubjs";
 import { ArrowLeft, ChevronLeft, ChevronRight, List, Maximize, Minus, Plus } from "lucide-react";
 import { fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
+import { useReadAlong } from "./ReadAlong.tsx";
 import { closeOr, toggleFull, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
 
 const THEMES: Record<string, [string, string]> = { clair: ["#fbfaf7", "#1d1d1f"], sepia: ["#f3e9d6", "#43341f"], sombre: ["#141517", "#cfd0d3"] };
@@ -26,6 +27,17 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   const live = useRef({ save: pos.save, move: (_d: number) => {} });
   live.current.save = pos.save;
   const [ready, setReady] = useState(false);
+  // un redimensionnement revient à la dernière page connue : il doit attendre que le saut en cours soit arrivé
+  const arriving = useRef<Promise<unknown>>(Promise.resolve());
+  const jump = (target: string) => {
+    const r = rend.current;
+    if (!r) return Promise.resolve();
+    let done = () => {};
+    arriving.current = new Promise<void>((ok) => { done = ok; setTimeout(ok, 1500); });
+    r.once("relocated", done);
+    return r.display(target);
+  };
+  const along = useReadAlong({ item, file, box, book, rend, jump });
 
   useEffect(() => {
     let on = true;
@@ -63,12 +75,13 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
     rend.current = r;
     for (const [k, [background, color]] of Object.entries(THEMES)) r.themes.register(k, { body: { background: `${background} !important`, color: `${color} !important` }, "p, span, div, li, h1, h2, h3, h4, blockquote, td": { color: "inherit !important", "background-color": "transparent !important" }, a: { color: "inherit !important" }, img: { "max-width": "100% !important" } });
     r.themes.select(tint);
+    along.attach(r);
     r.themes.fontSize(`${size}%`);
     if (FONTS[font]) r.themes.font(FONTS[font]);
     r.on("relocated", report);
     r.on("keydown", (e: KeyboardEvent) => window.dispatchEvent(new KeyboardEvent("keydown", { key: e.key })));
     void r.display(cfi.current).catch(() => r.display());
-    const ro = new ResizeObserver(() => { const n = box.current; if (n && n.clientWidth) try { r.resize(n.clientWidth, n.clientHeight); } catch { /* pas encore affiché */ } });
+    const ro = new ResizeObserver(() => void arriving.current.then(() => { if (rend.current !== r) return; const n = box.current; if (n && n.clientWidth) try { r.resize(n.clientWidth, n.clientHeight); } catch { /* pas encore affiché */ } }));
     ro.observe(box.current!);
     return () => { ro.disconnect(); r.destroy(); rend.current = null; };
   }, [ready, flow]);
@@ -76,15 +89,15 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   useEffect(() => { rend.current?.themes.fontSize(`${size}%`); }, [size]);
   useEffect(() => { rend.current?.themes.font(FONTS[font] || "inherit"); }, [font]);
 
-  const move = (d: number) => void (d > 0 ? rend.current?.next() : rend.current?.prev());
+  const move = (d: number) => { along.moved(); void (d > 0 ? rend.current?.next() : rend.current?.prev()); };
   useKeys({ ArrowLeft: () => move(-1), ArrowRight: () => move(1), " ": () => move(1), PageDown: () => move(1), PageUp: () => move(-1), "+": () => setSize(Math.min(220, size + 10)), "-": () => setSize(Math.max(70, size - 10)), f: toggleFull, n: () => onNext?.(), Escape: closeOr(onClose) });
-  const tree = (l: NavItem[]) => <ul>{l.map((t) => <li key={t.id + t.href}><button onClick={() => { void rend.current?.display(t.href); }}>{t.label.trim()}</button>{(t.subitems?.length ?? 0) > 0 && tree(t.subitems!)}</li>)}</ul>;
+  const tree = (l: NavItem[]) => <ul>{l.map((t) => <li key={t.id + t.href}><button onClick={() => { along.moved(); void jump(t.href); }}>{t.label.trim()}</button>{(t.subitems?.length ?? 0) > 0 && tree(t.subitems!)}</li>)}</ul>;
   return (
     <div className="doc epub" style={{ "--paper": THEMES[tint][0], "--inked": THEMES[tint][1] } as React.CSSProperties}>
       <header className="r-top solid">
         <button className="icon" onClick={onClose} aria-label="Fermer le lecteur"><ArrowLeft size={20} /></button>
         <button className="icon" aria-pressed={showToc} aria-label="Sommaire" title="Sommaire" onClick={() => setShowToc(!showToc)}><List size={18} /></button>
-        <b>{item.title}</b><span>{chapter}</span><span className="grow" />
+        <b>{item.title}</b><span>{chapter}</span><span className="grow" />{along.ui}
         <button className="icon" aria-label="Texte plus petit" onClick={() => setSize(Math.max(70, size - 10))}><Minus size={16} /></button><small>{size} %</small><button className="icon" aria-label="Texte plus grand" onClick={() => setSize(Math.min(220, size + 10))}><Plus size={16} /></button>
         <select aria-label="Police" value={font} onChange={(e) => { setFont(e.target.value); e.target.blur(); }}><option value="livre">Police du livre</option><option value="serif">Serif</option><option value="sans">Sans serif</option></select>
         <select aria-label="Affichage" value={flow} onChange={(e) => { setFlow(e.target.value); e.target.blur(); }}><option value="pages">Par pages</option><option value="continu">Défilement</option></select>

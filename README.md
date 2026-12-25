@@ -6,6 +6,7 @@ Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app
 - **Disque dur** : l'app analyse un disque ou un dossier, regroupe les épisodes et les tomes, et rattache les fichiers aux fiches. Rien n'est déplacé ni copié.
 - **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
 - **Audiolivres et musique** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
+- **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
 - **Lecture** : PDF, EPUB, mangas en CBZ, CBR ou dossier d'images (droite à gauche, double page, défilement).
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
@@ -33,6 +34,7 @@ Une fiche par fichier markdown, dans `~/Ayoub Media` (modifiable dans les Régla
 ```
 items/film/dune.md      en-tête (titre, note, dates, fichiers…) puis ton avis
 covers/dune-xxxx.jpg
+sync/…json              calage texte et voix des livres analysés
 ```
 
 Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Ayoub Media/settings.json`.

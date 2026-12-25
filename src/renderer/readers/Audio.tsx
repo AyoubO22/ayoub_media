@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Gauge, ListMusic, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Timer, Volume2, X } from "lucide-react";
 import type { AudioPart, Item } from "../../shared/types.ts";
 import { api, coverUrl, fileUrl } from "../api.ts";
+import { player } from "../player.ts";
 import { useStore } from "../store.tsx";
 import { Cover, span } from "../ui.tsx";
 import { useStored } from "./common.tsx";
@@ -10,7 +11,7 @@ const clock = (s: number) => { s = Math.max(0, Math.floor(s || 0)); const m = Ma
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 /** Lecteur audio posé en bas de l'app : il continue pendant qu'on navigue ou qu'on lit. */
-export function AudioPlayer({ item, fileId }: { item: Item; fileId: string }) {
+export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: string; at?: number }) {
   const { listen, run, open: openSheet } = useStore();
   const audio = useRef<HTMLAudioElement>(null);
   const sid = useRef(crypto.randomUUID());
@@ -32,8 +33,8 @@ export function AudioPlayer({ item, fileId }: { item: Item; fileId: string }) {
   const part = parts.find((p) => p.id === current);
   const duration = part?.duration || item.files.find((f) => f.id === current)?.position?.total || 0;
   const now = () => st.current.offset + (audio.current?.currentTime ?? 0);
-  const marks = useMemo(() => parts.flatMap((p) => {
-    const label = item.files.find((f) => f.id === p.id)?.label ?? "";
+  const marks = useMemo(() => parts.flatMap((p, n) => {
+    const label = item.files.find((f) => f.id === p.id)?.label ?? `Partie ${n + 1}`;
     return p.chapters.length > 1 ? p.chapters.map((c, i) => ({ file: p.id, start: c.start, title: c.title || `Chapitre ${i + 1}` })) : [{ file: p.id, start: 0, title: label }];
   }), [parts, item.files]);
   const at = marks.reduce((m, c, i) => (c.file === current && c.start <= time + 0.3 ? i : m), 0);
@@ -47,9 +48,12 @@ export function AudioPlayer({ item, fileId }: { item: Item; fileId: string }) {
     const total = parts.find((p) => p.id === st.current.file)?.duration ?? 0;
     const t = now();
     st.current.saved = Date.now();
-    if (total && (t >= 3 || done)) void run(api.savePosition(item.id, st.current.file, { value: Math.round(done ? total : t), total: Math.round(total), done: done || t > total - 5 }));
+    // l'audio d'un EPUB synchronisé n'a pas de position à lui : c'est la page du livre qui compte
+    if (total && (t >= 3 || done) && !st.current.file.includes("~")) void run(api.savePosition(item.id, st.current.file, { value: Math.round(done ? total : t), total: Math.round(total), done: done || t > total - 5 }));
     if (st.current.heard >= 1) { void api.addTime(item.id, "listenTime", st.current.heard).catch(() => {}); st.current.heard = 0; }
   };
+  const fromRef = useRef(from);
+  fromRef.current = from;
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -84,11 +88,11 @@ export function AudioPlayer({ item, fileId }: { item: Item; fileId: string }) {
     // en flux, chaque saut relance ffmpeg : on attend la fin du geste
     st.current.seek = window.setTimeout(() => void load(file, t, !(parts.find((p) => p.id === file)?.direct ?? true)), st.current.stream ? 250 : 0);
   };
-  const start = (file: string) => { const p = item.files.find((f) => f.id === file)?.position; return p && !p.done && p.value > 5 ? Math.max(0, p.value - (book ? 3 : 0)) : 0; };
+  const start = (file: string) => { if (fromRef.current !== undefined) return fromRef.current; const p = item.files.find((f) => f.id === file)?.position; return p && !p.done && p.value > 5 ? Math.max(0, p.value - (book ? 3 : 0)) : 0; };
 
   useEffect(() => {
     let live = true;
-    void run(api.audioParts(item.id)).then((p) => {
+    void run(api.audioParts(item.id, fileId)).then((p) => {
       if (!live) return;
       if (!p?.length) { listen(null); return; }
       setParts(p);
@@ -99,7 +103,14 @@ export function AudioPlayer({ item, fileId }: { item: Item; fileId: string }) {
     return () => { live = false; st.current.turn++; clearTimeout(st.current.seek); window.removeEventListener("beforeunload", quit); saveRef.current(); void api.stopStream(sid.current); };
   }, []);
   // un autre fichier de la même fiche a été choisi
-  useEffect(() => { if (parts.length && fileId !== st.current.file) goTo(fileId, start(fileId)); }, [fileId]);
+  useEffect(() => { if (parts.length && (fileId !== st.current.file || from !== undefined)) goTo(fileId, start(fileId)); }, [fileId, from]);
+  const goRef = useRef(goTo);
+  goRef.current = goTo;
+  useEffect(() => {
+    Object.assign(player, { item: item.id, time: now, seek: (f: string, t: number) => { goRef.current(f, t); void audio.current?.play().catch(() => {}); } });
+    return () => { player.item = ""; player.file = ""; };
+  }, []);
+  player.file = current;
   useEffect(() => { const a = audio.current; if (a) { a.volume = volume; a.playbackRate = a.defaultPlaybackRate = speed; } }, [volume, speed]);
 
   const toggle = () => { const a = audio.current; if (a) { if (a.paused) void a.play().catch(() => {}); else a.pause(); } };

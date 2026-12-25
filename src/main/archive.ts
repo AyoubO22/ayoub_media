@@ -1,9 +1,10 @@
 // Mangas (.cbz, .cbr, dossier d'images) et informations contenues dans un .epub.
 import { createHash } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import yauzl from "yauzl";
 import { IMAGE_EXT, extOf } from "../shared/kinds.ts";
+import type { Seg } from "../shared/sync.ts";
 
 const order = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" });
 const isPage = (n: string) => IMAGE_EXT.has(extOf(n)) && !/(^|\/)(\.|__MACOSX)/.test(n);
@@ -102,19 +103,79 @@ export function closeComics() {
 const xml = (s = "") => s.replace(/<[^>]+>/g, "").replace(/&#(x?)([0-9a-f]+);/gi, (_, x, n) => String.fromCodePoint(parseInt(n, x ? 16 : 10)))
   .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&").trim();
 
+const attr = (s: string, a: string) => xml(s.match(new RegExp(`\\s${a}\\s*=\\s*["']([^"']*)["']`))?.[1]);
+const beside = (from: string, href: string) => path.posix.join(path.posix.dirname(from), decodeURIComponent(href));
+async function readOpf(zip: Zip) {
+  const container = (await zip.read("META-INF/container.xml")).toString();
+  const opf = decodeURIComponent(container.match(/full-path="([^"]+)"/)?.[1] ?? "");
+  const text = (await zip.read(opf)).toString();
+  return { opf, text, items: [...text.matchAll(/<(?:\w+:)?item\s[^>]*>/gi)].map((m) => m[0]) };
+}
+
+/** « 1:02:03.5 », « 12.5s », « 500ms », « 2min » */
+export function clock(v: string): number {
+  const m = v.trim().match(/^([\d.]+)(h|min|s|ms)?$/);
+  if (m) return +m[1] * ({ h: 3600, min: 60, s: 1, ms: 0.001 }[m[2] ?? "s"] ?? 1);
+  return v.trim().split(":").reduce((s, x) => s * 60 + (parseFloat(x) || 0), 0);
+}
+
+/** Synchronisation fournie par l'éditeur (« media overlays » d'EPUB 3) ; null s'il n'y en a pas. */
+export async function epubOverlay(file: string): Promise<{ audio: string[]; sections: Record<number, (Omit<Seg, "a"> & { n: number })[]> } | null> {
+  const zip = await openZip(file);
+  try {
+    const { opf, text, items } = await readOpf(zip);
+    if (!items.some((i) => attr(i, "media-overlay"))) return null;
+    const byId = new Map(items.map((i) => [attr(i, "id"), i]));
+    const spine = [...text.matchAll(/<(?:\w+:)?itemref\s[^>]*>/gi)].map((m) => byId.get(attr(m[0], "idref")) ?? "");
+    const at = new Map(spine.map((i, n) => [beside(opf, attr(i, "href")), n]));
+    const audio: string[] = [];
+    const sections: Record<number, (Omit<Seg, "a"> & { n: number })[]> = {};
+    for (const smilId of new Set(spine.map((i) => attr(i, "media-overlay")).filter(Boolean))) {
+      const smil = beside(opf, attr(byId.get(smilId) ?? "", "href"));
+      const body = (await zip.read(smil).catch(() => Buffer.alloc(0))).toString();
+      for (const [par] of body.matchAll(/<(?:\w+:)?par\b[\s\S]*?<\/(?:\w+:)?par>/gi)) {
+        const t = par.match(/<(?:\w+:)?text\s[^>]*>/i)?.[0], a = par.match(/<(?:\w+:)?audio\s[^>]*>/i)?.[0];
+        if (!t || !a) continue;
+        const [doc, id] = attr(t, "src").split("#");
+        const index = at.get(beside(smil, doc)), name = beside(smil, attr(a, "src"));
+        if (index === undefined || !id || !zip.names.includes(name)) continue;
+        if (!audio.includes(name)) audio.push(name);
+        const end = attr(a, "clipEnd");
+        (sections[index] ??= []).push({ id: decodeURIComponent(id), n: audio.indexOf(name), s: clock(attr(a, "clipBegin") || "0"), e: end ? clock(end) : 1e9 });
+      }
+    }
+    return audio.length ? { audio, sections } : null;
+  } finally { zip.close(); }
+}
+
+const taken = new Map<string, Promise<string>>();
+/** Sort un fichier audio de l'EPUB ; ce dossier est vidé à chaque lancement de l'app. */
+export async function epubAudio(file: string, name: string, cacheDir: string): Promise<string> {
+  const s = await stat(file);
+  const key = createHash("sha1").update(`${file}|${s.size}|${s.mtimeMs}|${name}`).digest("hex");
+  let p = taken.get(key);
+  if (!p) {
+    p = (async () => {
+      const out = path.join(cacheDir, "tmp", `${key}.${extOf(name)}`);
+      const zip = await openZip(file);
+      try { await mkdir(path.dirname(out), { recursive: true }); await writeFile(out, await zip.read(name)); } finally { zip.close(); }
+      return out;
+    })();
+    taken.set(key, p);
+    p.catch(() => taken.delete(key));
+  }
+  return p;
+}
+
 export async function epubInfo(file: string): Promise<{ title?: string; creator?: string; isbn?: string; cover?: Buffer }> {
   const zip = await openZip(file);
   try {
-    const container = (await zip.read("META-INF/container.xml")).toString();
-    const opf = decodeURIComponent(container.match(/full-path="([^"]+)"/)?.[1] ?? "");
-    const text = (await zip.read(opf)).toString();
+    const { opf, text, items } = await readOpf(zip);
     const tag = (n: string) => xml(text.match(new RegExp(`<dc:${n}[^>]*>([\\s\\S]*?)</dc:${n}>`, "i"))?.[1]) || undefined;
-    const items = [...text.matchAll(/<(?:opf:)?item\s[^>]*>/gi)].map((m) => m[0]);
-    const attr = (s: string, a: string) => s.match(new RegExp(`\\s${a}="([^"]*)"`))?.[1];
     const coverId = text.match(/<meta[^>]*name="cover"[^>]*>/i)?.[0].match(/content="([^"]+)"/)?.[1];
     const it = items.find((i) => /properties="[^"]*cover-image/.test(i)) ?? items.find((i) => coverId && attr(i, "id") === coverId);
     const href = it && attr(it, "href");
-    const cover = href ? await zip.read(path.posix.join(path.posix.dirname(opf), decodeURIComponent(xml(href)))).catch(() => undefined) : undefined;
+    const cover = href ? await zip.read(beside(opf, href)).catch(() => undefined) : undefined;
     const isbn = [...text.matchAll(/<dc:identifier[^>]*>([^<]+)</gi)].map((m) => m[1].replace(/[^0-9X]/gi, "")).find((x) => /^97[89]\d{10}$/.test(x));
     return { title: tag("title"), creator: tag("creator"), isbn, cover };
   } finally { zip.close(); }

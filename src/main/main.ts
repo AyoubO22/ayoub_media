@@ -12,7 +12,9 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, steamLibrary, type Entry } from "./importers.ts";
-import { closeComics, comic, epubInfo } from "./archive.ts";
+import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
+import { Sync } from "./sync.ts";
+import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -68,6 +70,14 @@ async function openLibrary() {
 }
 
 async function filePath(itemId: string, fileId: string): Promise<string> {
+  // « fichier~n » : n-ième audio rangé dans un EPUB déjà synchronisé
+  const [book, n] = fileId.split("~");
+  if (n !== undefined) {
+    const epub = await filePath(itemId, book);
+    const name = (await epubOverlay(epub))?.audio[Number(n)];
+    if (!name) throw new Error("Cet EPUB ne contient pas cet audio.");
+    return epubAudio(epub, name, cacheDir());
+  }
   const f = lib.get(itemId).files.find((x) => x.id === fileId);
   if (!f) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
   if (!existsSync(f.path)) {
@@ -76,6 +86,8 @@ async function filePath(itemId: string, fileId: string): Promise<string> {
   }
   return f.path;
 }
+
+const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
 
 function fromCatalog(r: CatalogResult): Partial<Item> {
   const { catalog, id, image: _image, ...rest } = r;
@@ -185,7 +197,7 @@ const api = {
   },
   create: (data: Partial<Item> & { kind: Kind; title: string }) => lib.create(data),
   update: (id: string, patch: Partial<Item>) => lib.update(id, patch),
-  remove: (id: string) => lib.remove(id),
+  async remove(id: string) { await sync.forget(id, lib.get(id).files.map((f) => f.id)); await lib.remove(id); },
   async coverFromUrl(id: string, url: string) { return lib.setCover(id, await getImage(url)); },
   async coverFromDisk(id: string) {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif", "avif"] }] });
@@ -211,7 +223,7 @@ const api = {
     void coverFromFile(id);
     return lib.get(id);
   },
-  detachFile: (id: string, fileId: string) => lib.update(id, { files: lib.get(id).files.filter((f) => f.id !== fileId) }),
+  async detachFile(id: string, fileId: string) { await sync.forget(id, [fileId]); return lib.update(id, { files: lib.get(id).files.filter((f) => f.id !== fileId) }); },
   savePosition: (id: string, fileId: string, pos: Omit<FilePosition, "at">) => lib.savePosition(id, fileId, pos),
   setDone: (id: string, fileId: string, done: boolean) => lib.setDone(id, fileId, done),
   async checkFile(id: string, fileId: string) { await filePath(id, fileId); return true; },
@@ -282,7 +294,7 @@ const api = {
     // un dossier qui contient déjà une bibliothèque est ouvert tel quel ; sinon on y copie l'actuelle, sans effacer l'ancienne
     if (!existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"))) {
       await cp(path.join(from, "items"), path.join(p, "items"), { recursive: true });
-      if (existsSync(path.join(from, "covers"))) await cp(path.join(from, "covers"), path.join(p, "covers"), { recursive: true });
+      for (const d of ["covers", "sync"]) if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true });
     }
     await saveSettings({ libraryDir: p });
     await openLibrary();
@@ -305,8 +317,14 @@ const api = {
   },
   async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
   /** Durée et chapitres de toutes les parties audio d'une fiche. */
-  async audioParts(id: string): Promise<AudioPart[]> {
-    const files = lib.get(id).files.filter((f) => readerFor(f.path) === "audio" && existsSync(f.path));
+  async audioParts(id: string, fileId: string): Promise<AudioPart[]> {
+    let files: { id: string; path: string }[] = lib.get(id).files.filter((f) => readerFor(f.path) === "audio" && existsSync(f.path));
+    const [book, inner] = fileId.split("~");
+    if (inner !== undefined) {
+      const names = (await epubOverlay(await filePath(id, book)))?.audio ?? [];
+      files = [];
+      for (let n = 0; n < names.length; n++) files.push({ id: `${book}~${n}`, path: await filePath(id, `${book}~${n}`) });
+    }
     const out: AudioPart[] = [];
     for (let i = 0; i < files.length; i += 4) out.push(...await Promise.all(files.slice(i, i + 4).map(async (f) => {
       const p = await ff.probe(f.path);
@@ -314,6 +332,10 @@ const api = {
     })));
     return out;
   },
+  syncState: (id: string, fileId: string) => sync.state(id, fileId),
+  syncData: (id: string, fileId: string) => sync.data(id, fileId),
+  syncStart: (id: string, fileId: string, book: BookText) => sync.start(id, fileId, book),
+  syncStop: () => sync.stop(),
   addTime: (id: string, field: "readTime" | "listenTime", seconds: number) => lib.addTime(id, field, seconds),
   releaseFiles() { closeComics(); },
   fullscreen: (on: boolean) => win?.setFullScreen(on),
@@ -410,6 +432,7 @@ app.on("window-all-closed", () => { ff.stopAllStreams(); closeComics(); if (proc
 let flushed = false;
 app.on("before-quit", (e) => {
   ff.stopAllStreams();
+  sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
   void lib.flush().then(() => { flushed = true; app.quit(); });

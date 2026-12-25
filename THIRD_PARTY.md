@@ -2,6 +2,7 @@
 
 - `src/renderer/vendor/cover-flow/` : https://github.com/keeeeeb/cover-flow-ui (licence MIT, fichier LICENSE dans ce dossier).
 - `src/main/importers.ts` et une partie de `src/main/catalogs.ts` : adaptés de https://github.com/brockbenton/ownshelf (licence MIT ci-dessous).
+- L'app embarque whisper.cpp (licence MIT, © The ggml authors) via `@fugood/node-whisper-*` (licence MIT, © mybigday). Le modèle `ggml-base` (OpenAI Whisper, licence MIT) est téléchargé depuis huggingface.co/ggerganov/whisper.cpp.
 - L'app embarque ffmpeg (GPL) via le paquet npm `ffmpeg-static`.
 
 ## ownshelf

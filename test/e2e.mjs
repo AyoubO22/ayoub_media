@@ -5,37 +5,38 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { makeDisk } from "./fixtures.mjs";
+import { fakeHearing, makeAudiobook, makeOverlay } from "./audiobook.mjs";
 const require = createRequire(import.meta.url);
 const { _electron } = require("playwright");
 
 const tmp = await mkdtemp(path.join(os.tmpdir(), "ayoub-e2e-"));
 const shots = process.env.SHOTS;
 const disk = path.join(tmp, "Disque");
-await makeDisk(disk);
+if (process.env.PART !== "voix") await makeDisk(disk);
 await mkdir(path.join(tmp, "data"));
 await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark" }));
 
 const launch = async () => {
   const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox"] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
-  app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette)\]/.test(d)) console.log("  app:", String(d).trim()); });
+  app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
-  page.on("pageerror", (e) => { console.log("  erreur page:", e.message); process.exitCode = 1; });
+  page.on("pageerror", (e) => { console.log("  erreur page:", (e.stack ?? e.message).split("\n").slice(0, 9).join("\n")); process.exitCode = 1; });
   page.on("console", (m) => { if (m.type() === "error" || process.env.DEBUG) console.log("  console:", m.text()); });
   return { app, page };
 };
 let { app, page } = await launch();
 const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${n}.png`) }); };
-const pick = (p) => app.evaluate(({ dialog }, r) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [r] }); }, p);
+const pick = (p) => app.evaluate(({ dialog }, r) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [r].flat() }); }, p);
 const nav = (n) => page.locator(".side").getByRole("button", { name: n }).click();
 const until = async (what, f, ms = 15_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await new Promise((r) => setTimeout(r, 100)); } throw new Error(`${what} : ${JSON.stringify(last)}`); };
 const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.items));
 const item = async (t) => (await items()).find((i) => i.title === t);
 const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
-// deux moitiés indépendantes, à lancer en parallèle : PART=video et PART=reste
+// trois tiers indépendants, à lancer en parallèle : PART=video, PART=voix et PART=reste
 const VIDEO = /^(mp4|mkv|série|anime|musique|audiolivre)/;
 const only = process.env.PART;
-const step = async (name, f) => { if (only && !name.startsWith("*") && VIDEO.test(name) !== (only === "video")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
+const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card", { hasText: title }).click(); };
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
@@ -215,6 +216,101 @@ try {
     assert.equal(i.creator, "Inès Roy");
     await page.locator(".hero .primary").click();
     await until("reprise", async () => parseInt(await page.locator(".pct").innerText()) > 20);
+    await closeReader();
+  });
+  const lit = () => page.evaluate(() => {
+    const f = [...document.querySelectorAll(".epub-box iframe")].find((x) => x.contentWindow.CSS.highlights.has("voix"));
+    if (!f) return null;
+    const r = [...f.contentWindow.CSS.highlights.get("voix")][0], q = r.getClientRects()[0], a = f.getBoundingClientRect(), b = document.querySelector(".epub-box").getBoundingClientRect(), x = a.left + q.left + 2;
+    return { text: r.toString().replace(/\s+/g, " "), seen: x >= b.left && x <= b.right, x, y: a.top + q.top + q.height / 2 };
+  });
+  const attach = async (title, files) => {
+    await page.evaluate((t) => window.bridge.call("create", [{ kind: "livre", title: t }]), title);
+    await pick(files);
+    await openSheet("Livres", title);
+    await page.getByRole("button", { name: "Ajouter un fichier" }).click();
+    return until("fichiers", async () => { const i = await item(title); return i.files.length === [files].flat().length && i; });
+  };
+  await step("lire en écoutant : analyse, surlignage, page qui suit, clic sur une phrase", async () => {
+    const dir = path.join(tmp, "Audio");
+    const truth = await makeAudiobook(dir);
+    // la vraie reconnaissance vocale tourne sur Mac ; ailleurs, on part de ce qu'elle aurait entendu
+    if (process.platform !== "darwin") await fakeHearing(dir, path.join(tmp, "data"), truth);
+    const i = await attach("Le Carnet", ["Le Carnet.epub", "Le Carnet 1.mp3", "Le Carnet 2.m4b"].map((n) => path.join(dir, n)));
+    const id = (ext) => i.files.find((f) => f.path.endsWith(ext)).id;
+    await page.locator(".files .file", { hasText: /epub/i }).first().click();
+    await page.frameLocator(".epub-box iframe").first().getByText("Tous droits réservés").waitFor();
+    await page.locator(".ra > button").click();
+    await shot("14-voix-avant");
+    const began = Date.now();
+    await page.getByRole("button", { name: /Analyser l'audiolivre|^Reprendre$/ }).click();
+    if (process.platform === "darwin") { await page.locator(".ra > button", { hasText: /Analyse [1-9]/ }).waitFor({ timeout: 120_000 }); await shot("14-voix-pendant"); }
+    await until("analyse finie", async () => { const s = await page.evaluate((a) => window.bridge.call("syncState", a).then((r) => r.ok), [i.id, id(".epub")]); if (s.error) { console.log("    erreur :", s.error); throw new Error(s.error); } return s.state === "pret" && s; }, 300_000);
+    const total = truth.at(-1).end + truth.filter((x) => x.part === 1).at(-1).end;
+    console.log(`    ${Math.round(total)} s d'audio analysées en ${((Date.now() - began) / 1000).toFixed(1)} s, téléchargement compris`);
+    const data = await page.evaluate((a) => window.bridge.call("syncData", a).then((r) => r.ok), [i.id, id(".epub")]);
+    const got = Object.entries(data.sections).flatMap(([k, l]) => l.map((s) => ({ ...s, k: +k })));
+    const off = [];
+    // sections 1 à 3 : titre puis phrases, dans l'ordre de l'audio
+    for (const [k, list] of [[1, truth.filter((x) => x.part === 1)], [2, truth.filter((x) => x.part === 2).slice(0, 13)], [3, truth.filter((x) => x.part === 2).slice(13)]]) list.forEach((x, n) => {
+      const s = got.find((g) => g.k === k && g.i === n);
+      off.push(s && s.a === id(x.part === 1 ? ".mp3" : ".m4b") ? s.s - x.start : 99);
+      if (Math.abs(off.at(-1)) > 1) console.log(`    décalage ${off.at(-1).toFixed(2)} s : ${x.text}`);
+    });
+    const abs = off.map(Math.abs).sort((a, b) => a - b);
+    console.log(`    ${off.length} phrases ; écart médian ${abs[abs.length >> 1].toFixed(2)} s, 9 sur 10 sous ${abs[Math.floor(abs.length * 0.9)].toFixed(2)} s`);
+    assert.ok(abs[abs.length >> 1] < 0.4 && abs[Math.floor(abs.length * 0.9)] < 1, "calage imprécis");
+    assert.ok(!got.some((g) => g.k === 0), "la page de titre n'est pas lue");
+
+    await page.getByRole("button", { name: "Lire et écouter" }).click(); // depuis la couverture : début du livre
+    const first = await until("surlignage", async () => { const l = await lit(); return l?.seen && l; });
+    assert.match(first.text, /Le départ|Madeleine ferma/);
+    await shot("14-voix-surligne");
+    const at = (t) => page.getByLabel("Position audio").fill(String(Math.round(t + 1)));
+    // plus loin dans le même fichier : la page doit suivre
+    const far = truth.filter((x) => x.part === 1).at(-2);
+    await at(far.start);
+    await until("la page suit", async () => { const l = await lit(); return l?.seen && (l.text === far.text || l.text === truth.filter((x) => x.part === 1).at(-1).text); });
+    // tourner la page soi-même : elle ne revient pas toute seule
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForTimeout(1200);
+    const hid = await lit();
+    assert.ok(!hid?.seen, "la page a été reprise à l'utilisateur");
+    await page.getByRole("button", { name: "Suivre la voix" }).click();
+    await until("retour au passage lu", async () => (await lit())?.seen);
+    // l'autre fichier audio, au milieu du bloc de 5 minutes
+    await page.getByRole("button", { name: "Sommaire" }).click();
+    await page.locator(".toc").getByRole("button", { name: "Chapitre 4" }).click();
+    await page.getByRole("button", { name: "Sommaire" }).click();
+    const frame = page.frameLocator(".epub-box iframe").first();
+    await frame.getByText("Un dessin montrait trois rochers").waitFor();
+    await frame.getByText("Un dessin montrait trois rochers").click({ position: { x: 8, y: 8 } });
+    const hit = await until("clic sur une phrase", async () => { const l = await lit(); return l?.seen && /carnet noir|Un dessin|Les pages|On y parlait|Madeleine copia/.test(l.text) && l; });
+    const now = await page.evaluate(() => document.querySelector("audio").currentTime);
+    const real = truth.find((x) => x.text === hit.text);
+    assert.ok(now > real.start - 1 && now < real.end + 1.2, `${hit.text} : ${now} au lieu de ${real.start}`);
+    await shot("14-voix-clic");
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
+    await until("surlignage retiré", async () => !(await lit()));
+    await closeReader();
+    const kept = await readdir(path.join(tmp, "biblio/sync"));
+    assert.equal(kept.length, 1);
+    await page.evaluate((x) => window.bridge.call("remove", [x]), i.id);
+    assert.equal((await readdir(path.join(tmp, "biblio/sync"))).length, 0);
+  });
+  await step("lire en écoutant : EPUB déjà synchronisé", async () => {
+    const f = path.join(tmp, "Petit Quai.epub");
+    await makeOverlay(f);
+    await attach("Petit Quai", f);
+    await page.locator(".hero .primary").click();
+    await page.frameLocator(".epub-box iframe").first().getByText("Phrase 1 du quai 1").waitFor();
+    await page.getByRole("button", { name: "Lire et écouter" }).click();
+    await until("première phrase", async () => (await lit())?.text === "Phrase 1 du quai 1.");
+    await until("deuxième phrase", async () => (await lit())?.text === "Phrase 2 du quai 1.");
+    await page.getByLabel("Position audio").fill("16");
+    await until("chapitre suivant", async () => { const l = await lit(); return l?.seen && l.text === "Phrase 2 du quai 2."; });
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
     await closeReader();
   });
   await step("fiche : note, avis, statut, favori", async () => {

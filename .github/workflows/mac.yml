@@ -41,15 +41,17 @@ jobs:
         run: |
           APP="$(echo release/mac*/"Ayoub Media.app")"
           codesign --verify --deep --strict "$APP"
-          file "$APP/Contents/MacOS/Ayoub Media" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 2
+          file "$APP/Contents/MacOS/Ayoub Media" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" "$APP/Contents/Resources/app.asar.unpacked/out/native/whisper.node" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 3
       - name: Essai de l'app fabriquée
         if: matrix.arch == 'arm64'
         run: |
           npm install --no-save playwright
           mkdir -p shots
           export APP_BIN="$PWD/release/mac-arm64/Ayoub Media.app/Contents/MacOS/Ayoub Media" SHOTS="$PWD/shots"
+          PART=voix node test/e2e.mjs || VOIX=1 # les autres essais tournent quand même
           PART=video node test/e2e.mjs
           PART=reste node test/e2e.mjs
+          test -z "$VOIX"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.arch == 'arm64'
         with: { name: captures, path: shots, if-no-files-found: ignore }
