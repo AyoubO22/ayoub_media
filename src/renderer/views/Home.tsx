@@ -24,7 +24,7 @@ export function Home() {
   if (!items.length) return (
     <div className="empty">
       <h1>Tout ce que tu regardes, lis et joues</h1>
-      <p>Une seule étagère pour tes films, séries, anime, mangas, livres, jeux et albums. Tes notes restent sur ton Mac, dans des fichiers à toi.</p>
+      <p>Une seule étagère pour tes films, séries, anime, mangas, livres et jeux. Tes notes restent sur ton Mac, dans des fichiers à toi.</p>
       <div className="starts">
         <button onClick={() => add("film")}><Search size={22} /><b>Chercher une œuvre</b><span>Titre, pochette et résumé se remplissent seuls.</span></button>
         <button onClick={() => go("disques")}><HardDrive size={22} /><b>Brancher un disque</b><span>L'app retrouve tes vidéos, mangas et livres.</span></button>
@@ -136,6 +136,7 @@ export function Stats() {
         <div><dt>Temps de lecture</dt><dd>{span(reading)}</dd></div>
         <div><dt>Audiolivres</dt><dd>{span(listened)}</dd></div>
         <div><dt>Jours de lecture d'affilée</dt><dd>{streak}</dd></div>
+        {items.some((i) => i.trophies) && <div><dt>Platines</dt><dd>{items.filter((i) => i.trophies?.platinum).length}</dd></div>}
         <div><dt>Heures de jeu</dt><dd>{Math.round(hours).toLocaleString("fr")}</dd></div>
       </dl>
       <Bars title={`Terminées en ${y}, par mois`} data={months} empty="Rien de terminé cette année-là." />

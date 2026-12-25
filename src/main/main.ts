@@ -11,12 +11,15 @@ import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
 import { getImage, setFetch } from "./http.ts";
-import { readImport, steamLibrary, type Entry } from "./importers.ts";
+import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { epubPdf } from "./epubpdf.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
 import { Updater } from "./update.ts";
+import { Psn, SCHEME, statusOf, titleKey, type PsnGame } from "./psn.ts";
+import { askSignIn } from "./signin.ts";
 import { Releases } from "./releases.ts";
+import { tvdbCheck } from "./tvdb.ts";
 import { rankOf } from "../shared/episodes.ts";
 import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
@@ -43,7 +46,7 @@ let settings: Settings;
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", updateKey: "",
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", updateKey: "",
   };
   let saved = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -122,7 +125,7 @@ function reach(id: string, fileId: string) {
 const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
 
 function fromCatalog(r: CatalogResult): Partial<Item> {
-  const { catalog, id, image: _image, images: _images, format: _format, preview: _preview, popularity: _popularity, ...rest } = r;
+  const { catalog, id, image: _image, images: _images, ...rest } = r;
   return { ...Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "url")), genres: r.genres ?? [], source: { catalog, id, url: r.url } };
 }
 async function tryCover(id: string, ...urls: (string | undefined)[]) {
@@ -146,7 +149,7 @@ async function coverFromFile(id: string) {
 }
 
 // Compléter les fiches en arrière-plan, une à la fois pour respecter les catalogues.
-const queue: { id: string; image?: string }[] = [];
+const queue: { id: string; image?: string; spare?: string }[] = [];
 let working = false;
 let total = 0;
 async function enrich(jobs: typeof queue) {
@@ -169,13 +172,14 @@ async function enrich(jobs: typeof queue) {
         await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
       }
       if (!item.source) {
-        const found = await search(item.kind, [item.title, item.kind === "livre" || item.kind === "musique" ? item.creator : ""].filter(Boolean).join(" "), settings);
-        const hit = bestMatch(found.filter((r) => r.format !== "Titre"), item.title, item.year);
+        const found = await search(item.kind, [item.title, item.kind === "livre" ? item.creator : ""].filter(Boolean).join(" "), settings);
+        const hit = bestMatch(found, item.title, item.year);
         if (hit) {
           const full = await details(hit, settings);
           const now = lib.items.get(item.id);
           if (now) {
             // ce que l'utilisateur ou son export a déjà rempli reste prioritaire
+            if (now.psnId && !now.steamId) delete full.steamId; // joué sur console : pas de bouton Steam
             const own = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
             await lib.update(item.id, { ...fromCatalog(full), ...own });
             if (!now.cover) await tryCover(item.id, full.image, ...(full.images ?? []));
@@ -184,6 +188,7 @@ async function enrich(jobs: typeof queue) {
         await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
       }
     } catch (e) { console.error("[catalogue]", (e as Error).message); }
+    if (job.spare && lib.items.has(item.id) && !lib.get(item.id).cover) await tryCover(item.id, job.spare);
     if (lib.items.has(item.id)) await coverFromFile(item.id);
   }
   working = false;
@@ -223,10 +228,50 @@ async function importEntries(entries: Entry[]) {
   return { added, updated, skipped };
 }
 
+// ---------- PlayStation ----------
+const psn = new Psn(path.join(app.getPath("userData"), "playstation.json"), (s) => send("psn", s), process.env.AYOUB_MEDIA_PSN);
+async function storePsn(games: PsnGame[], known: Set<string>) {
+  const mine = [...lib.items.values()].filter((i) => i.kind === "jeu");
+  const byPsn = new Map(mine.filter((i) => i.psnId).map((i) => [i.psnId!, i.id])), byTitle = new Map<string, string>();
+  for (const i of mine) for (const t of [i.title, i.originalTitle]) if (t) byTitle.set(titleKey(t), i.id);
+  let added = 0, updated = 0;
+  const jobs: typeof queue = [];
+  for (const g of games) {
+    const status = statusOf(g, Date.now()), hours = g.minutes ? Math.round(g.minutes / 6) / 10 : undefined;
+    // la date du dernier trophée est la meilleure idée qu'on ait de la fin
+    const finishedAt = status === "termine" ? g.trophyDate?.slice(0, 10) : undefined;
+    const id = byPsn.get(g.psnId) ?? byTitle.get(titleKey(g.title)), old = id ? lib.items.get(id) : undefined;
+    if (!old) {
+      if (known.has(g.psnId)) continue; // supprimée par l'utilisateur : elle ne revient pas
+      const item = await lib.create({ kind: "jeu", title: g.title, status, finishedAt, progress: hours, platform: g.platform, psnId: g.psnId, trophies: g.trophies });
+      byPsn.set(g.psnId, item.id); byTitle.set(titleKey(g.title), item.id);
+      jobs.push({ id: item.id, spare: g.image });
+      added++;
+      continue;
+    }
+    const patch: Partial<Item> = {};
+    if (!old.psnId) patch.psnId = g.psnId;
+    if (!old.platform && g.platform) patch.platform = g.platform;
+    if ((hours ?? 0) > (old.progress ?? 0)) patch.progress = hours;
+    if (g.trophies && JSON.stringify(g.trophies) !== JSON.stringify(old.trophies)) patch.trophies = g.trophies;
+    // le statut choisi à la main reste, sauf si le jeu vient d'être fini ou relié
+    const won = (g.trophies?.platinum && !old.trophies?.platinum) || (g.trophies?.story && !old.trophies?.story);
+    if (old.status !== "termine" && (won || (!old.psnId && old.status === "envie" && status !== "envie"))) { patch.status = status; if (!old.finishedAt && finishedAt) patch.finishedAt = finishedAt; }
+    if (Object.keys(patch).length) { await lib.update(old.id, patch); updated++; }
+  }
+  void enrich(jobs);
+  return { added, updated };
+}
+
 // ---------- ce que l'interface peut demander ----------
 const api = {
   init: () => ({ episodes: releases.all, items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
-  setSettings: (patch: Partial<Settings>) => saveSettings(patch),
+  async setSettings(patch: Partial<Settings>) {
+    const r = await saveSettings(patch);
+    if (patch.tvdbKey || patch.tvdbPin) void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
+    return r;
+  },
+  async tvdbCheck() { await tvdbCheck(settings); return true; },
   search: (kind: Kind, q: string) => search(kind, q, settings),
   async addFromCatalog(kind: Kind, r: CatalogResult, status: Item["status"]) {
     const full = await details(r, settings);
@@ -261,12 +306,21 @@ const api = {
     const k = id ? lib.get(id).kind : kind;
     const groups = groupFiles(all, { path: path.dirname(paths[0]), kind: k ?? "auto" }, id ? [] : lib.items.values());
     const files = groups.flatMap((g) => g.files);
-    if (!files.length) throw new Error("Aucun fichier que l'app sache lire. Vidéos, musiques, PDF, EPUB, CBZ, CBR et dossiers d'images fonctionnent.");
+    if (!files.length) throw new Error("Aucun fichier que l'app sache lire. Vidéos, PDF, EPUB, CBZ, CBR et dossiers d'images fonctionnent. Un audiolivre se lâche sur l'étagère Livres ou sur sa fiche.");
     if (!id) return api.importGroups(groups);
     await lib.addFiles(id, files);
     void coverFromFile(id);
     return files.length;
   },
+  psnState: () => psn.state,
+  /** Ouvre la page de Sony, ou utilise un code NPSSO collé. Rend null si la fenêtre est fermée. */
+  async psnConnect(npsso?: string) {
+    if (npsso) await psn.signInNpsso(npsso);
+    else { const back = await askSignIn("Connexion PlayStation", psn.signInUrl, `${SCHEME}:`, win ?? undefined); if (!back) return null; await psn.signIn(back); }
+    return psn.sync(storePsn);
+  },
+  psnSync: () => psn.sync(storePsn),
+  psnDisconnect: () => psn.signOut(),
   updateState: () => updater.state,
   updateCheck: () => updater.check(),
   updateNow() { reopen = true; app.quit(); },
@@ -381,6 +435,13 @@ const api = {
     if (!p) return null;
     const { source, entries } = await readImport(path.basename(p), await readFile(p), fallback);
     return { source, ...(await importEntries(entries)) };
+  },
+  /** Trouve le SteamID en passant par la page de connexion de Steam. */
+  async steamConnect() {
+    const back = await askSignIn("Connexion Steam", STEAM_SIGN_IN, STEAM_BACK, win ?? undefined);
+    if (!back) return null;
+    await saveSettings({ steamUser: steamIdOf(back) });
+    return settings;
   },
   async importSteam() { return { source: "Steam", ...(await importEntries(await steamLibrary(settings.steamKey, settings.steamUser))) }; },
 
@@ -577,6 +638,8 @@ void app.whenReady().then(async () => {
   // une pochette qui n'était pas arrivée : nouvel essai à chaque lancement
   setTimeout(() => { const l = [...(lib?.items.values() ?? [])].filter((i) => i.source && !i.cover).map((i) => ({ id: i.id })); if (l.length) void enrich(l); }, 3000);
   setInterval(watch, 5 * 60_000);
+  const consoles = () => { if (psn.state.connected && !libraryError) void psn.sync(storePsn).catch((e) => console.error("[psn]", (e as Error).message)); };
+  void psn.load().then(() => { setTimeout(consoles, 8000); setInterval(consoles, 6 * 3_600_000); });
   const fresh = () => void updater.check().catch((e) => console.error("[maj]", (e as Error).message));
   void updater.start().then(() => { setTimeout(fresh, 5000); setInterval(fresh, 3 * 3_600_000); }, (e) => console.error("[maj]", (e as Error).message));
   let before = "";

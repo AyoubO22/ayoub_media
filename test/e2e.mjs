@@ -1,6 +1,7 @@
 // Essai de bout en bout dans la vraie app, avec un faux disque et une bibliothèque temporaire.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -16,8 +17,24 @@ if (process.env.PART !== "voix") await makeDisk(disk);
 await mkdir(path.join(tmp, "data"));
 await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark" }));
 
+// un faux Sony : page de connexion, jetons, jeux et trophées
+const sonyServer = http.createServer((q, r) => {
+  const u = new URL(q.url, "http://x"), json = (d) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(d)); };
+  const played = (titleId, name, playDuration, lastPlayedDateTime) => ({ titleId, name, playDuration, lastPlayedDateTime, category: "ps5_native_game" });
+  if (u.pathname === "/oauth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end('<h1>Faux Sony</h1><a href="/ok">Continuer</a>'); }
+  if (u.pathname === "/ok") { r.writeHead(302, { location: "com.scee.psxandroid.scecompcall://redirect?code=abc" }); return r.end(); }
+  if (u.pathname === "/oauth/token") return json({ access_token: "a", expires_in: 3600, refresh_token: "b", refresh_token_expires_in: 5e6 });
+  if (u.pathname.endsWith("trophySummary")) return json({ accountId: "1", trophyLevel: 120, earnedTrophies: { bronze: 30, silver: 5, gold: 2, platinum: 1 } });
+  if (u.pathname.endsWith("/profiles")) return json({ onlineId: "joueur-essai" });
+  if (u.pathname.endsWith("/titles")) return json({ titles: [played("P1", "Lune Noire™", "PT42H30M", "2026-03-01T10:00:00Z"), played("P2", "Petit Navire", "PT1H", "2021-03-01T10:00:00Z")] });
+  if (u.pathname.endsWith("/trophyTitles")) return json({ totalItemCount: 1, trophyTitles: [{ npCommunicationId: "N1", trophyTitleName: "Lune Noire", trophyTitlePlatform: "PS5", progress: 80, lastUpdatedDateTime: "2026-02-03T10:00:00Z", earnedTrophies: { bronze: 30, platinum: 1 }, definedTrophies: { bronze: 39, platinum: 1 } }] });
+  json({});
+});
+await new Promise((ok) => sonyServer.listen(0, "127.0.0.1", ok));
+sonyServer.unref();
+
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ...(process.env.PART && process.env.PART !== "folio" ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ...(process.env.PART && process.env.PART !== "folio" ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -35,7 +52,7 @@ const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) 
 const item = async (t) => (await items()).find((i) => i.title === t);
 const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
 // cinq parts indépendants, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs, PART=folio et PART=reste
-const VIDEO = /^(mp4|mkv|série|anime|musique|audiolivre)/;
+const VIDEO = /^(mp4|mkv|série|anime|audiolivre)/;
 const only = process.env.PART;
 const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : name.startsWith("folio") ? "folio" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
@@ -51,9 +68,9 @@ try {
     await page.getByRole("button", { name: /^Ajouter \d+$/ }).waitFor();
     await shot("02-analyse");
     await page.getByRole("button", { name: /^Ajouter \d+$/ }).click();
-    await until("fiches créées", async () => (await items()).length >= 10);
+    await until("fiches créées", async () => (await items()).length >= 9);
     const got = (await items()).map((i) => `${i.kind}|${i.title}|${i.files.length}`).sort();
-    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|2", "manga|Kaze|1", "manga|Mizu|1", "manga|Sora|2", "musique|Rivage|1", "serie|Nuit Blanche|2"]);
+    assert.deepEqual(got, ["anime|Hoshi|1", "film|La Traversée|1", "film|Orage Lointain|1", "livre|La Lande & le Vent|1", "livre|Le Phare|2", "manga|Kaze|1", "manga|Mizu|1", "manga|Sora|2", "serie|Nuit Blanche|2"]);
     await until("pochettes tirées des fichiers", async () => (await items()).filter((i) => i.cover).length >= 7, 45_000);
   });
   await step("mp4 lu directement, sous-titre voisin en cp1252", async () => {
@@ -110,9 +127,9 @@ try {
   });
   const snd = () => page.evaluate(() => { const a = document.querySelector("audio"); return a && { t: a.currentTime, paused: a.paused, rate: a.playbackRate }; });
   const row = (label) => page.locator(".files .file", { hasText: label });
-  await step("musique en fond pendant qu'on navigue", async () => {
-    await openSheet("Musique", "Rivage");
-    await page.locator(".hero .primary").click();
+  await step("audiolivre en fond pendant qu'on navigue", async () => {
+    await openSheet("Livres", "Le Phare");
+    await row("Le Phare (1998)").click();
     await until("lecture", async () => (await snd())?.t > 0.5);
     await nav("Films");
     const a = (await snd()).t;
@@ -477,7 +494,7 @@ try {
     await shot("09-reglages");
     for (let n = 0; n < 2; n++) { await page.getByRole("button", { name: "Choisir un fichier" }).click(); await until("importé", async () => await item("Akira")); await page.waitForTimeout(500); }
     const all = await items();
-    assert.equal(all.length, 12);
+    assert.equal(all.length, 11);
     const c = all.find((i) => i.title === "Celeste");
     assert.deepEqual([c.kind, c.rating, c.status, c.finishedAt], ["jeu", 10, "termine", "2025-03-12"]);
     assert.equal(all.find((i) => i.title === "Akira").rating, 9);
@@ -510,6 +527,30 @@ try {
     const id = (await item("Phantom Essai")).id;
     await page.evaluate((x) => window.bridge.call("remove", [x]), id);
     await until("retirée", async () => { const l = await seen(); return l.length === 1 && l[0].v === "visible"; });
+  });
+  await step("playstation : connexion, jeux, platine, fiche supprimée", async () => {
+    await nav("Réglages");
+    await page.getByRole("button", { name: "Se connecter à PlayStation" }).click();
+    const sony = await until("fenêtre de Sony", async () => app.windows().find((w) => w.url().includes("/oauth/authorize")));
+    await sony.getByRole("link", { name: "Continuer" }).click().catch(() => {}); // la fenêtre se ferme pendant le clic
+    await page.getByText("joueur-essai", { exact: true }).waitFor();
+    await page.locator(".toast", { hasText: "PlayStation : 2 jeux ajoutés" }).waitFor();
+    assert.equal(app.windows().length, 1);
+    await page.getByText("1 platine, 2 or").waitFor(); await page.getByRole("heading", { name: "PlayStation", exact: true }).scrollIntoViewIfNeeded(); await shot("18-playstation");
+    const g = await item("Lune Noire");
+    assert.deepEqual([g.status, g.progress, g.platform, g.trophies, g.finishedAt], ["termine", 42.5, "PlayStation 5", { earned: 31, total: 40, platinum: true }, "2026-02-03"]);
+    await openSheet("Jeux", "Lune Noire"); await page.locator(".won .platine").waitFor(); await page.waitForTimeout(500); await shot("18-platine"); await page.keyboard.press("Escape");
+    await nav("Jeux"); await page.getByRole("button", { name: "Platine 1", exact: true }).click(); await page.getByRole("button", { name: "Grille" }).click();
+    await until("un platine", async () => (await page.locator(".card").count()) === 1 && (await page.locator(".card-platine").count()) === 1); await shot("18-filtre");
+    await page.getByRole("button", { name: "Tout", exact: false }).first().click();
+    const old = (await item("Petit Navire")).id;
+    await page.evaluate((x) => window.bridge.call("remove", [x]), old);
+    const again = await page.evaluate(() => window.bridge.call("psnSync", []));
+    assert.deepEqual(again.ok, { added: 0, updated: 0 });
+    assert.equal(await item("Petit Navire"), undefined);
+    await page.evaluate((x) => window.bridge.call("remove", [x]), g.id);
+    await page.evaluate(() => window.bridge.call("psnDisconnect", []));
+    await page.getByRole("button", { name: "Cover Flow" }).click();
   });
   await step("mises à jour : réglages et bouton", async () => {
     await nav("Réglages"); await page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded();

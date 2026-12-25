@@ -1,10 +1,11 @@
-// Recherche dans les catalogues publics. Sans clé : AniList, Open Library, TVmaze, Wikipédia, Steam, Apple Music, Deezer, MusicBrainz.
-// Avec une clé gratuite : TMDB (films, séries en français) et IGDB (tous les jeux).
+// Recherche dans les catalogues publics. Sans clé : AniList, Open Library, TVmaze, Wikipédia, Steam.
+// Avec une clé : TMDB (films, séries en français), TheTVDB (séries) et IGDB (tous les jeux).
 import type { CatalogResult, Kind, Settings } from "../shared/types.ts";
 import { norm } from "../shared/kinds.ts";
 import { getJson } from "./http.ts";
+import { tvdbSearch } from "./tvdb.ts";
 
-type Keys = Pick<Settings, "tmdbKey" | "igdbId" | "igdbSecret">;
+type Keys = Pick<Settings, "tmdbKey" | "igdbId" | "igdbSecret"> & Partial<Pick<Settings, "tvdbKey" | "tvdbPin">>;
 const strip = (s?: string | null) => (s ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/\n{3,}/g, "\n\n").trim();
 const yearOf = (s?: string | null) => (s ?? "").match(/\d{4}/)?.[0];
 
@@ -150,84 +151,6 @@ async function igdb(q: string, k: Keys): Promise<CatalogResult[]> {
     genres: (g.genres ?? []).map((x: any) => x.name), synopsis: g.summary, url: g.url,
   }));
 }
-// ---------- musique ----------
-const appleArt = (u?: string) => u?.replace(/\d+x\d+(bb)?/, "1000x1000$1");
-async function apple(q: string, entity: "album" | "song", country = "FR"): Promise<CatalogResult[]> {
-  const data = await getJson(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, media: "music", entity, limit: "40", country })}`);
-  return (data.results ?? []).map((a: any): CatalogResult => entity === "album" ? {
-    catalog: "apple", id: String(a.collectionId), title: a.collectionName.replace(/ - (Single|EP)$/, ""), creator: a.artistName, year: yearOf(a.releaseDate),
-    format: a.collectionName.match(/ - (Single|EP)$/)?.[1] ?? "Album", image: appleArt(a.artworkUrl100), genres: a.primaryGenreName ? [a.primaryGenreName] : [], url: a.collectionViewUrl,
-  } : {
-    catalog: "apple", id: String(a.trackId), title: a.trackName, creator: a.artistName, year: yearOf(a.releaseDate), format: "Titre", preview: a.previewUrl,
-    image: appleArt(a.artworkUrl100), genres: a.primaryGenreName ? [a.primaryGenreName] : [], synopsis: a.collectionName ? `Titre de l'album « ${a.collectionName} ».` : "", url: a.trackViewUrl,
-  });
-}
-async function deezer(q: string, what: "album" | "track"): Promise<CatalogResult[]> {
-  const data = await getJson(`https://api.deezer.com/search/${what}?limit=40&q=${encodeURIComponent(q)}`);
-  return (data.data ?? []).map((d: any): CatalogResult => ({
-    catalog: "deezer", id: `${what}/${d.id}`, title: d.title, creator: d.artist?.name, url: d.link,
-    format: what === "track" ? "Titre" : d.record_type === "single" ? "Single" : d.record_type === "ep" ? "EP" : "Album", image: (what === "track" ? d.album : d)?.cover_xl,
-    ...(what === "track" ? { preview: d.preview || undefined, popularity: d.rank ? Math.min(1, d.rank / 1e6) : undefined, synopsis: d.album?.title ? `Titre de l'album « ${d.album.title} ».` : "" } : {}),
-  }));
-}
-async function deezerDetails(r: CatalogResult): Promise<CatalogResult> {
-  const d = await getJson(`https://api.deezer.com/${r.id}`);
-  return { ...r, year: yearOf(d.release_date) ?? r.year, genres: (d.genres?.data ?? []).map((g: any) => g.name) };
-}
-/** Pour ce que les plateformes n'ont pas : raretés, autoproductions, vieux disques. */
-async function musicbrainz(q: string): Promise<CatalogResult[]> {
-  const data = await getJson(`https://musicbrainz.org/ws/2/release-group?fmt=json&limit=20&query=${encodeURIComponent(q.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, " "))}`);
-  return (data["release-groups"] ?? []).filter((g: any) => g.score >= 60).map((g: any): CatalogResult => ({
-    catalog: "musicbrainz", id: g.id, title: g.title, creator: (g["artist-credit"] ?? []).map((a: any) => a.name).join(", "), year: yearOf(g["first-release-date"]),
-    format: g["primary-type"] ?? "Album", image: `https://coverartarchive.org/release-group/${g.id}/front-500`, url: `https://musicbrainz.org/release-group/${g.id}`,
-  }));
-}
-/** Albums et titres de plusieurs catalogues, sans doublon, les plus proches de la demande d'abord. */
-export function mergeMusic(lists: CatalogResult[][], q: string): CatalogResult[] {
-  const words = norm(q).split(" ").filter(Boolean), whole = words.join(" ");
-  const seen = new Map<string, { r: CatalogResult; score: number; pop: number }>();
-  // à tour de rôle, pour que l'ordre de chaque catalogue compte autant
-  for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) {
-    const r = l[i];
-    if (!r?.title) continue;
-    const title = norm(r.title), artist = norm(r.creator ?? "");
-    const key = `${r.format === "Titre"}|${title}|${artist.split(" ").slice(0, 2).join(" ")}`;
-    const twin = seen.get(key);
-    if (twin) { twin.pop = Math.max(twin.pop, r.popularity ?? 0); twin.r = { ...r, ...twin.r, preview: twin.r.preview ?? r.preview }; continue; }
-    const hay = ` ${title} ${artist} `, plain = norm(r.title.replace(/\s*[([].*$/, ""));
-    let score = words.filter((w) => hay.includes(` ${w}`)).length / words.length * 10;
-    const asked = (t: string) => t.length > 0 && t.split(" ").every((w) => words.includes(w));
-    // « cheb khaled aicha » : le titre et l'artiste tiennent chacun dans la demande, même si elle en dit plus
-    if (asked(plain)) score += 2;
-    if (asked(artist)) score += 2;
-    // un titre à rallonge qui cite l'artiste est presque toujours une reprise
-    score -= Math.min(4, plain.split(" ").filter((w) => !words.some((q) => w.startsWith(q))).length * 0.4);
-    if (title === whole || plain === whole) score += 3;
-    if (artist === whole) score += 3;
-    if (whole === `${plain} ${artist}` || whole === `${artist} ${plain}`) score += 4;
-    if (/\b(karaoke|tribute|made famous|cover version|in the style of|cover|covered|originally performed|8 bit|lullaby)\b/.test(hay) && !/karaoke|tribute|cover|8 bit|lullaby/.test(whole)) score -= 6;
-    seen.set(key, { r, score: score - i * 0.03, pop: r.popularity ?? 0 });
-  }
-  return [...seen.values()].sort((a, b) => b.score + b.pop * 1.5 - a.score - a.pop * 1.5).slice(0, 80).map((x) => x.r);
-}
-async function music(q: string): Promise<CatalogResult[]> {
-  const wave = async (...jobs: Promise<CatalogResult[]>[]) => {
-    const all = await Promise.allSettled(jobs);
-    return { lists: all.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])), error: all.every((x) => x.status === "rejected") ? (all[0] as PromiseRejectedResult).reason : null };
-  };
-  const one = await wave(apple(q, "album"), deezer(q, "album"), apple(q, "song"), deezer(q, "track"));
-  let list = mergeMusic(one.lists, q);
-  // rien de vraiment proche : on élargit
-  const words = norm(q).split(" ");
-  const good = list.filter((r) => { const hay = norm(`${r.title} ${r.creator}`); return words.every((w) => hay.includes(w)); });
-  if (good.length < 4) {
-    const two = await wave(apple(q, "album", "US"), musicbrainz(q));
-    if (one.error && two.error) throw one.error;
-    list = mergeMusic([...one.lists, ...two.lists], q);
-  }
-  return list;
-}
-
 /** Essaie chaque source dans l'ordre, jusqu'à en trouver une qui réponde quelque chose. */
 async function firstOf(...tries: (() => Promise<CatalogResult[]>)[]): Promise<CatalogResult[]> {
   let error: unknown;
@@ -246,12 +169,11 @@ async function firstOf(...tries: (() => Promise<CatalogResult[]>)[]): Promise<Ca
 export function search(kind: Kind, q: string, k: Keys): Promise<CatalogResult[]> {
   switch (kind) {
     case "film": return k.tmdbKey ? tmdbSearch("movie", q, k.tmdbKey) : wikipedia(q, "film");
-    case "serie": return k.tmdbKey ? tmdbSearch("tv", q, k.tmdbKey) : tvmaze(q);
+    case "serie": return k.tmdbKey ? tmdbSearch("tv", q, k.tmdbKey) : k.tvdbKey ? firstOf(() => tvdbSearch(q, k), () => tvmaze(q)) : tvmaze(q);
     case "anime": return firstOf(() => anilist(q, "ANIME"), () => jikan(q, "anime"));
     case "manga": return firstOf(() => anilist(q, "MANGA"), () => jikan(q, "manga"));
     case "livre": return firstOf(() => openLibrary(q), () => googleBooks(q));
     case "jeu": return k.igdbId && k.igdbSecret ? igdb(q, k) : games(q);
-    case "musique": return music(q);
   }
 }
 
@@ -260,7 +182,6 @@ export async function details(r: CatalogResult, k: Keys): Promise<CatalogResult>
   try {
     if (r.catalog.startsWith("tmdb-") && k.tmdbKey) return await tmdbDetails(r, k.tmdbKey);
     if (r.catalog === "openlibrary") return await openLibraryDetails(r);
-    if (r.catalog === "deezer") return await deezerDetails(r);
     if (r.catalog === "steam") return await steamDetails(r);
   } catch (e) { console.error("[catalogue]", (e as Error).message); }
   return r;

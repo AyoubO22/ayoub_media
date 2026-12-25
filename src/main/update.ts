@@ -3,7 +3,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -62,6 +62,9 @@ fi
 [ "$again" = 1 ] && open "$app"
 exit 0`;
 
+/** Electron prend app.asar pour un dossier et ne sait pas l'effacer : on passe par le système. Un reste ne bloque jamais une mise à jour. */
+const wipe = (p: string) => sh("/bin/rm", ["-rf", p]).then(() => {}, (e) => console.error("[maj]", (e as Error).message));
+
 export class Updater {
   state: UpdateState;
   private ready = "";
@@ -79,7 +82,7 @@ export class Updater {
     const failed = await readFile(this.fail, "utf8").catch(() => "");
     const mine = buildNumber(this.o.version);
     for (const n of await readdir(this.o.dir)) {
-      if (buildNumber(n) > mine && existsSync(path.join(this.o.dir, n, APP))) { if (buildNumber(n) > buildNumber(this.ready)) this.ready = n; } else await rm(path.join(this.o.dir, n), { recursive: true, force: true });
+      if (buildNumber(n) > mine && existsSync(path.join(this.o.dir, n, APP))) { if (buildNumber(n) > buildNumber(this.ready)) this.ready = n; } else await wipe(path.join(this.o.dir, n));
     }
     if (this.ready) this.set({ step: "prete", version: this.ready, message: failed ? "macOS a empêché le remplacement. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis redémarre l'app." : undefined });
   }
@@ -103,7 +106,7 @@ export class Updater {
       await mkdir(path.join(this.o.dir, offer.version), { recursive: true });
       await rename(path.join(work, APP), path.join(this.o.dir, offer.version, APP));
       this.ready = offer.version;
-      if (old) await rm(path.join(this.o.dir, old), { recursive: true, force: true });
+      if (old) await wipe(path.join(this.o.dir, old));
       this.set({ step: "prete", version: offer.version });
     } catch (e) {
       const offline = e instanceof TypeError || (e as Error).name === "TimeoutError";
@@ -112,7 +115,7 @@ export class Updater {
       this.set(this.ready ? { step: "prete", version: this.ready } : { step: "erreur", message });
     } finally {
       this.busy = false;
-      if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
+      if (work) await wipe(work);
     }
     return this.state;
   }

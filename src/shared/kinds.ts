@@ -12,7 +12,6 @@ export const KINDS: KindInfo[] = [
   { id: "manga", plural: "Mangas", one: "manga", creator: "Auteur", unit: "tomes", aspect: 2 / 3, verbs: { envie: "À lire", encours: "En cours", termine: "Lu" } },
   { id: "livre", plural: "Livres", one: "livre", creator: "Auteur", unit: "pages", aspect: 2 / 3, verbs: { envie: "À lire", encours: "En cours", termine: "Lu" } },
   { id: "jeu", plural: "Jeux vidéo", one: "jeu", creator: "Studio", unit: "heures", aspect: 2 / 3, verbs: { envie: "À jouer", encours: "En cours", termine: "Fini" } },
-  { id: "musique", plural: "Musique", one: "album", creator: "Artiste", unit: "", aspect: 1, verbs: { envie: "À écouter", encours: "En cours", termine: "Écouté" } },
 ];
 export const kindInfo = (k: Kind) => KINDS.find((x) => x.id === k)!;
 export const STATUSES: Status[] = ["envie", "encours", "termine", "pause", "abandonne"];

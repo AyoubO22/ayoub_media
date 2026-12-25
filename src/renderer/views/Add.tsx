@@ -24,39 +24,16 @@ export function useCatalog(kind: Kind, q: string) {
   return state;
 }
 
-/** Extrait de 30 secondes, un seul à la fois. */
-function usePreview() {
-  const [on, setOn] = useState("");
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const stop = () => { audio.current?.pause(); audio.current = null; setOn(""); };
-  useEffect(() => stop, []);
-  return { on, toggle(r: CatalogResult) {
-    const id = r.catalog + r.id;
-    if (on === id) return stop();
-    stop();
-    const a = new Audio(r.preview);
-    audio.current = a;
-    a.onended = stop;
-    a.play().then(() => setOn(id), () => stop());
-  } };
-}
-
 export function Results({ kind, state, action }: { kind: Kind; state: ReturnType<typeof useCatalog>; action(r: CatalogResult): React.ReactNode }) {
-  const preview = usePreview();
-  const [only, setOnly] = useState("tout");
-  const music = kind === "musique" && state.list.length > 0;
-  const list = music && only !== "tout" ? state.list.filter((r) => (r.format === "Titre") === (only === "titres")) : state.list;
   return (
     <div className="results" aria-busy={state.busy}>
       {state.busy && <p className="none">Recherche…</p>}
       {state.error && <p className="none error">{state.error}</p>}
       {state.done && !state.busy && !state.error && !state.list.length && <p className="none">Aucun résultat pour « {state.done.trim()} ».</p>}
-      {music && <span className="seg text" role="group" aria-label="Type de résultat">{[["tout", "Tout"], ["albums", "Albums"], ["titres", "Titres"]].map(([k, l]) => <button key={k} aria-pressed={only === k} onClick={() => setOnly(k)}>{l}</button>)}</span>}
-      {music && !list.length && <p className="none">Rien de ce type pour cette recherche.</p>}
-      <ul>{list.map((r, n) => (
+      <ul>{state.list.map((r, n) => (
         <li key={r.catalog + r.id} style={{ "--n": Math.min(n, 12) } as React.CSSProperties}>
-          <span className="thumb">{r.image ? <img src={r.image} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} /> : <Cover item={{ title: r.title, kind }} />}{r.preview && <button type="button" className="listen-bit" aria-label={preview.on === r.catalog + r.id ? "Arrêter l'extrait" : `Écouter un extrait de ${r.title}`} onClick={() => preview.toggle(r)}>{preview.on === r.catalog + r.id ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}</button>}</span>
-          <span className="what"><b>{r.title}</b><small>{[r.format, r.creator, r.year].filter(Boolean).join(", ")}</small>{r.originalTitle && norm(r.originalTitle) !== norm(r.title) && <small>{r.originalTitle}</small>}</span>
+          <span className="thumb">{r.image ? <img src={r.image} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} /> : <Cover item={{ title: r.title, kind }} />}</span>
+          <span className="what"><b>{r.title}</b><small>{[r.creator, r.year].filter(Boolean).join(", ")}</small>{r.originalTitle && norm(r.originalTitle) !== norm(r.title) && <small>{r.originalTitle}</small>}</span>
           {action(r)}
         </li>
       ))}</ul>
@@ -85,7 +62,7 @@ export function AddDialog() {
   return (
     <Dialog title="Ajouter" onClose={() => add(null)}>
       <div className="chips">{KINDS.map((k) => <button key={k.id} aria-pressed={k.id === kind} onClick={() => add(k.id)}>{k.plural}</button>)}</div>
-      <div className="bigsearch"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={kind === "musique" ? "Artiste, album ou titre" : `Titre du ${kindInfo(kind).one}`.replace("du série", "de la série").replace("du anime", "de l'anime").replace("du album", "de l'album")} aria-label="Titre à chercher" /></div>
+      <div className="bigsearch"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Titre du ${kindInfo(kind).one}`.replace("du série", "de la série").replace("du anime", "de l'anime")} aria-label="Titre à chercher" /></div>
       {noKey && !q && <p className="hint">Sans clé TMDB, les résultats sont en anglais. <button className="link" onClick={() => { add(null); go("reglages"); }}>Ajouter une clé gratuite</button></p>}
       <Results kind={kind} state={state} action={(r) => {
         const have = items.find((i) => i.source?.catalog === r.catalog && i.source.id === r.id);

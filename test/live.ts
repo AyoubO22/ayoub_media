@@ -10,7 +10,7 @@ import type { Schedule } from "../src/shared/episodes.ts";
 import type { Kind } from "../src/shared/types.ts";
 
 const keys = { tmdbKey: "", igdbId: "", igdbSecret: "" };
-const cases: [Kind, string, string?][] = [["film", "Parasite", "2019"], ["film", "Spirited Away"], ["serie", "Breaking Bad"], ["anime", "Cowboy Bebop"], ["manga", "Berserk"], ["livre", "L'Étranger Camus"], ["jeu", "Hades"], ["musique", "Discovery Daft Punk"], ["musique", "Bohemian Rhapsody"], ["jeu", "Phantom Blade Zero"], ["jeu", "The Legend of Zelda: Breath of the Wild"]];
+const cases: [Kind, string, string?][] = [["film", "Parasite", "2019"], ["film", "Spirited Away"], ["serie", "Breaking Bad"], ["anime", "Cowboy Bebop"], ["manga", "Berserk"], ["livre", "L'Étranger Camus"], ["jeu", "Hades"], ["jeu", "Phantom Blade Zero"], ["jeu", "The Legend of Zelda: Breath of the Wild"]];
 await Promise.all(cases.map(async ([kind, q, year]) => {
   try {
     const list = await search(kind, q, keys);
@@ -33,16 +33,6 @@ try {
   const a = await anilistSchedules([1, 21, 16498], "id"), m = await anilistSchedules([1], "idMal");
   tell("Cowboy Bebop", a.get(1)); tell("One Piece", a.get(21)); tell("L'Attaque des Titans", a.get(16498)); tell("Cowboy Bebop (MAL)", m.get(1));
 } catch (e) { process.exitCode = 1; console.log(`KO  calendrier : ${(e as Error).message}`); }
-
-// chaque catalogue de musique doit répondre, et trouver aussi bien un titre qu'un album ou un artiste
-for (const q of ["Ninho", "Kalash Criminel Sale Sonorité", "cheb khaled aicha", "stromae papaoutai", "Nujabes Feather"]) {
-  try {
-    const l = await search("musique", q, keys);
-    const by = Object.entries(Object.groupBy(l, (r) => `${r.catalog} ${r.format}`)).map(([k, v]) => `${k} ${v!.length}`).join(", ");
-    if (l.length < 5) process.exitCode = 1;
-    console.log(`${l.length >= 5 ? "ok" : "KO"}  musique « ${q} » : ${l.slice(0, 4).map((r) => `${r.title}, ${r.creator} (${r.format})`).join(" ; ")} | ${by}`);
-  } catch (e) { process.exitCode = 1; console.log(`KO  musique « ${q} » : ${(e as Error).message}`); }
-}
 
 // la vraie liste des versions sur GitHub, puis un vrai téléchargement
 if (process.env.GH_CLE) try {

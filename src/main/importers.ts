@@ -113,7 +113,7 @@ const COLS: Record<string, string[]> = {
   kind: ["type", "kind", "title type", "catégorie", "categorie"],
 };
 const KIND_WORDS: [RegExp, Kind][] = [
-  [/anime/i, "anime"], [/manga/i, "manga"], [/s[ée]rie|\btv/i, "serie"], [/film|movie/i, "film"], [/livre|book/i, "livre"], [/jeu|game/i, "jeu"], [/album|musi/i, "musique"],
+  [/anime/i, "anime"], [/manga/i, "manga"], [/s[ée]rie|\btv/i, "serie"], [/film|movie/i, "film"], [/livre|book/i, "livre"], [/jeu|game/i, "jeu"],
 ];
 function generic(rows: Row[], fallback: Kind): Entry[] {
   const heads = Object.keys(rows[0] ?? {});
@@ -122,7 +122,7 @@ function generic(rows: Row[], fallback: Kind): Entry[] {
   if (!c.title) throw new Error("Aucune colonne « titre », « title » ou « name » dans ce fichier.");
   const max = Math.max(0, ...rows.map((r) => num(r[c.rating ?? ""]) ?? 0));
   const scale = max > 10 ? 0.1 : max > 5 ? 1 : 2; // sur 100, sur 10 ou sur 5
-  return rows.map((r) => {
+  return rows.filter((r) => !/album|musi/i.test(r[c.kind ?? ""] ?? "")).map((r) => {
     const rating = num(r[c.rating ?? ""]);
     const finishedAt = isoDate(r[c.finished ?? ""]);
     return {
@@ -161,17 +161,27 @@ export async function readImport(name: string, buf: Buffer, fallback: Kind): Pro
   return done("CSV", generic(rows, fallback));
 }
 
+// connexion OpenID de Steam : elle ne donne que le numéro du compte
+export const STEAM_BACK = "http://localhost/ayoub-media-steam";
+const OPENID = "http://specs.openid.net/auth/2.0";
+export const STEAM_SIGN_IN = `https://steamcommunity.com/openid/login?${new URLSearchParams({ "openid.ns": OPENID, "openid.mode": "checkid_setup", "openid.return_to": STEAM_BACK, "openid.realm": "http://localhost/", "openid.identity": `${OPENID}/identifier_select`, "openid.claimed_id": `${OPENID}/identifier_select` })}`;
+export function steamIdOf(back: string): string {
+  const id = new URL(back).searchParams.get("openid.claimed_id")?.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/)?.[1];
+  if (!id) throw new Error("Steam n'a pas confirmé la connexion. Réessaie.");
+  return id;
+}
+
 export async function steamLibrary(key: string, user: string): Promise<Entry[]> {
   if (!key || !user) throw new Error("Ajoute ta clé Steam et ton identifiant dans les Réglages.");
   let id = user.trim().match(/\d{17}/)?.[0];
   if (!id) {
     const vanity = user.trim().replace(/\/+$/, "").split("/").pop()!;
     id = (await getJson(`https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/?${new URLSearchParams({ key, vanityurl: vanity })}`)).response?.steamid;
-    if (!id) throw new Error(`Steam ne connaît pas le profil « ${vanity} ».`);
+    if (!id) throw new Error(`Steam ne trouve pas « ${vanity} ». Le pseudo affiché ne suffit pas : clique sur « Se connecter avec Steam », ou colle l'adresse de ton profil.`);
   }
   const p = new URLSearchParams({ key, steamid: id, include_appinfo: "1", include_played_free_games: "1" });
   const games = (await getJson(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?${p}`)).response?.games;
-  if (!games?.length) throw new Error("Steam ne renvoie aucun jeu : la liste de jeux de ton profil doit être publique.");
+  if (!games?.length) throw new Error("Steam ne renvoie aucun jeu : dans Steam, ouvre Modifier le profil, Confidentialité, puis mets « Détails des jeux » sur Public.");
   return games.map((g: any): Entry => ({
     kind: "jeu", title: g.name.replace(/[™®]/g, "").trim(), steamId: String(g.appid), platform: "PC (Steam)", image: steamCover(g.appid),
     status: "envie", progress: g.playtime_forever ? Math.round(g.playtime_forever / 6) / 10 : undefined,

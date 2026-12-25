@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import { readImport } from "../src/main/importers.ts";
-import { bestMatch, mergeMusic, search } from "../src/main/catalogs.ts";
+import { bestMatch, search } from "../src/main/catalogs.ts";
 import { setFetch } from "../src/main/http.ts";
 import { decodeText, parseProbe } from "../src/main/ffmpeg.ts";
 import { parseVtt } from "../src/renderer/readers/vtt.ts";
@@ -66,25 +66,8 @@ test("sous-titres", () => {
   assert.deepEqual(parseVtt("WEBVTT\n\n1\n00:01.500 --> 00:02.000 align:start\n<i>Salut</i> &amp; à\nbientôt\n\n01:00:00.000 --> 01:00:01.000\nfin"), [{ start: 1.5, end: 2, text: "Salut & à\nbientôt" }, { start: 3600, end: 3601, text: "fin" }]);
 });
 
-test("musique : titres et albums mêlés, sans doublon ni karaoké en tête", () => {
-  const r = (title: string, creator: string, format: string) => ({ catalog: "x", id: title + creator + format, title, creator, format });
-  const got = mergeMusic([
-    [r("Papaoutai (Karaoke Version)", "Karaoke Hits", "Titre"), r("Racine carrée", "Stromae", "Album"), r("Papaoutai", "Stromae", "Titre")],
-    [r("papaoutai", "Stromae", "Titre"), r("Papaoutai", "Stromae", "Single")],
-  ], "stromae papaoutai");
-  assert.deepEqual(got.map((x) => [x.title, x.format]), [["papaoutai", "Titre"], ["Papaoutai", "Single"], ["Racine carrée", "Album"], ["Papaoutai (Karaoke Version)", "Titre"]]);
-});
-test("musique : l'original avant les reprises", () => {
-  const r = (title: string, creator: string, popularity?: number) => ({ catalog: "x", id: title + creator, title, creator, format: "Titre", popularity });
-  const got = mergeMusic([[r("Aïcha | Cheb Khaled - American 50s' jazz Algerian Raï Fusion", "Taoufik3"), r('Aicha (Cheb Khaled "Soul Cover")', "Grimmusik"), r("Aïcha", "Khaled", 0.8)]], "cheb khaled aicha");
-  assert.equal(got[0].creator, "Khaled");
-  assert.equal(mergeMusic([[r("Bohemian Rhapsody", "Groupe Inconnu"), r("Bohemian Rhapsody", "Queen", 0.95)]], "bohemian rhapsody")[0].creator, "Queen");
-});
-test("musique : une source en panne n'empêche pas les autres ; jeux : pochette récente de Steam", async () => {
+test("jeux : pochette récente de Steam", async () => {
   const keys = { tmdbKey: "", igdbId: "", igdbSecret: "" };
-  setFetch((async (u: string) => (u.includes("deezer.com/search/track") ? Response.json({ data: [{ id: 7, title: "Rare", artist: { name: "Moi" }, album: { title: "A", cover_xl: "c" }, preview: "p" }] }) : new Response("", { status: 500 }))) as typeof fetch);
-  const [m] = await search("musique", "rare moi", keys);
-  assert.deepEqual([m.title, m.id, m.format, m.preview], ["Rare", "track/7", "Titre", "p"]);
   setFetch((async (u: string) => u.includes("storesearch") ? Response.json({ items: [{ type: "app", id: 41, name: "Zero™" }] })
     : u.includes("GetItems") ? Response.json({ response: { store_items: [{ appid: 41, assets: { asset_url_format: "steam/apps/41/${FILENAME}?t=1", library_capsule: "ab/library_capsule.jpg", header: "cd/header.jpg" } }] } }) : new Response("", { status: 500 })) as typeof fetch);
   const [g] = await search("jeu", "zero", keys);

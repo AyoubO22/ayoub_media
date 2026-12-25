@@ -79,11 +79,12 @@ export function groupFiles(paths: string[], root: Root, items: Iterable<Item>): 
       const t = parseTitle(name.slice(0, -(ext.length + 1)));
       put(forced === "manga" ? "manga" : "livre", t.title, t.year, { path: p, label: ext.toUpperCase() });
     } else if (AUDIO_EXT.has(ext)) {
-      const book = forced === "livre" || ext === "m4b";
+      // les audiolivres, pas la musique
+      if (forced !== "livre" && !(ext === "m4b" || (!forced && /\b(livres?|audio ?livres?|audio ?books?|books?|romans?)\b/.test(where)))) continue;
       const album = parseTitle(path.basename(path.dirname(p)));
       const own = name.slice(0, -(ext.length + 1));
       const inFolder = path.dirname(rel) !== ".";
-      put(book ? "livre" : "musique", inFolder && ext !== "m4b" ? album.title : parseTitle(own).title, album.year, { path: p, label: own });
+      put("livre", inFolder && ext !== "m4b" ? album.title : parseTitle(own).title, album.year, { path: p, label: own });
     }
   }
   return [...groups.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, "fr"));

@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
+import { BarChart3, BookOpen, CalendarDays, Clapperboard, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
 import { justOut } from "../shared/episodes.ts";
@@ -18,7 +18,7 @@ import { MangaReader } from "./readers/Manga.tsx";
 const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
 const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 
-const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2, musique: Disc3 };
+const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2 };
 
 function Side() {
   const { view, go, items, query, setQuery, enrich, voice, byId, update, run } = useStore();

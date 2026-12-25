@@ -22,7 +22,6 @@ export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: st
   const [paused, setPaused] = useState(true);
   const [big, setBig] = useState(false);
   const [pop, setPop] = useState<"" | "vitesse" | "minuterie">("");
-  // la vitesse d'un audiolivre ne s'applique pas à la musique
   const [speed, setSpeed] = useStored(book ? "vitesse-livre" : "vitesse-musique", 1);
   const [volume, setVolume] = useStored("volume", 1);
   const [sleep, setSleep] = useState<{ until: number } | "chapitre" | null>(null);

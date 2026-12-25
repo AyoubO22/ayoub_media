@@ -1,17 +1,18 @@
 # Ayoub Media
 
-Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app Mac, avec tes notes, tes avis et des lecteurs intégrés.
+Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, avec tes notes, tes avis et des lecteurs intégrés.
 
 - **Bibliothèque** : recherche dans les catalogues, pochettes, note sur 5 par demi-étoiles, avis, dates, statut, favoris, étiquettes, journal par année, statistiques. Vue Cover Flow ou grille.
 - **Disque dur** : l'app analyse un disque ou un dossier, regroupe les épisodes et les tomes, et rattache les fichiers aux fiches. Rien n'est déplacé ni copié.
 - **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
-- **Épisodes** : prochain épisode à voir, avancement par saison, nouveaux épisodes et prochaines sorties sur l'accueil, suites d'anime (TVmaze et AniList). L'app vérifie quand elle est ouverte.
-- **Audiolivres et musique** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
+- **Épisodes** : prochain épisode à voir, avancement par saison, nouveaux épisodes et prochaines sorties sur l'accueil, suites d'anime (TVmaze et AniList), titres français avec une clé TheTVDB. L'app vérifie quand elle est ouverte.
+- **Audiolivres** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
 - **Livres** : PDF et EPUB ouverts comme de vrais livres en 3D (Folio), avec stylos, surligneurs et marque-pages. Une lecture classique reste à un clic (taille du texte, recherche, lire en écoutant).
 - **Mangas** : PDF, CBZ, CBR ou dossier d'images ; la page se courbe et suit la main, de droite à gauche, avec bande de vignettes et aperçu.
 - **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, séries avec un nouvel épisode sur l'icône du Dock.
+- **PlayStation** : connexion sur la page de Sony, puis tous les jeux joués avec le temps de jeu, les trophées et les platines, remis à jour toutes les 6 heures. Les jetons de connexion restent sur le Mac (`playstation.json`, lisible par ton seul compte).
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
 
 Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix…) ne s'ouvrent pas. Les sous-titres en images (PGS, VobSub) demandent une autre app, comme IINA ou VLC, qu'on peut ouvrir depuis la fiche.

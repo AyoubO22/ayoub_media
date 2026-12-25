@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { Check, Circle, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, X } from "lucide-react";
+import { Check, Circle, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
@@ -72,6 +72,11 @@ function Sheet({ item }: { item: Item }) {
           <Field label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, avec Lina…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} />
         </div>
 
+        {item.trophies && <section className="won">
+          <h2>Trophées {item.trophies.platinum && <span className="platine"><Trophy size={13} /> Platine</span>}</h2>
+          <p>{item.trophies.earned} sur {item.trophies.total}</p>
+          <span className="bar"><i style={{ width: `${item.trophies.total ? (item.trophies.earned / item.trophies.total) * 100 : 0}%` }} /></span>
+        </section>}
         <Episodes item={item} />
         <Tracking item={item} />
         <Review value={item.review} onSave={(review) => set({ review })} />

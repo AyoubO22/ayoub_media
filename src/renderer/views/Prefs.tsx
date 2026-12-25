@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Trophy } from "lucide-react";
 import type { Kind, Settings, UpdateState } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
@@ -40,15 +40,24 @@ export function Prefs() {
         </div>
         <h3>Steam</h3>
         <p>Tous tes jeux avec le temps joué. {site("https://steamcommunity.com/dev/apikey", "Obtenir une clé Steam")}</p>
-        <div className="fields">{key("steamKey", "Clé Steam")}{key("steamUser", "Profil Steam", "nom de profil, adresse ou SteamID")}</div>
-        <button disabled={busy || !settings.steamKey || !settings.steamUser} onClick={() => importing(api.importSteam())}>Importer mes jeux Steam</button>
+        <div className="fields">{key("steamKey", "Clé Steam")}{key("steamUser", "Profil Steam", "adresse du profil ou SteamID")}</div>
+        <p className="hint">Le pseudo affiché ne suffit pas. Connecte-toi pour que l'app trouve ton profil toute seule : elle ne reçoit que ton numéro de compte.</p>
+        <div className="row">
+          <button disabled={busy} onClick={async () => { if (await run(api.steamConnect())) { await refresh(); toast("Profil Steam trouvé."); } }}>Se connecter avec Steam</button>
+          <button className="primary" disabled={busy || !settings.steamKey || !settings.steamUser} onClick={() => importing(api.importSteam())}>Importer mes jeux Steam</button>
+        </div>
       </section>
+      <Playstation />
       <section>
         <h2>Catalogues</h2>
-        <p>Tout fonctionne sans clé. Deux clés gratuites améliorent les résultats.</p>
+        <p>Tout fonctionne sans clé. Ces clés améliorent les résultats.</p>
         <h3>TMDB, pour les films et séries en français</h3>
         <p>{site("https://www.themoviedb.org/settings/api", "Obtenir une clé TMDB")}</p>
         <div className="fields">{key("tmdbKey", "Clé TMDB")}</div>
+        <h3>TheTVDB, pour les titres d'épisodes en français</h3>
+        <p>{site("https://www.thetvdb.com/dashboard/account/apikey", "Obtenir une clé TheTVDB")} Le code PIN ne sert qu'avec une clé d'abonné.</p>
+        <div className="fields">{key("tvdbKey", "Clé TheTVDB")}{key("tvdbPin", "Code PIN", "souvent vide")}</div>
+        <div className="row"><button disabled={!settings.tvdbKey} onClick={async () => { if (await run(api.tvdbCheck())) toast("TheTVDB accepte ta clé."); }}>Vérifier la clé</button></div>
         <h3>IGDB, pour les jeux hors de Steam (Nintendo, PlayStation…)</h3>
         <p>{site("https://dev.twitch.tv/console/apps", "Créer une app Twitch")}</p>
         <div className="fields">{key("igdbId", "Client ID")}{key("igdbSecret", "Client secret")}</div>
@@ -76,7 +85,54 @@ export function Prefs() {
           <span role="status" className={update?.step === "erreur" ? "error" : ""}>{update && updateText(update, Boolean(settings.updateKey))}</span>
         </div>
       </section>
+      <Credits />
     </div>
+  );
+}
+function Playstation() {
+  const { psn, run, toast } = useStore();
+  const [code, setCode] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  if (!psn) return null;
+  const go = async (p: Promise<{ added: number; updated: number } | null>) => {
+    setWaiting(true);
+    const r = await run(p);
+    setWaiting(false);
+    if (r) { setCode(""); toast(r.added || r.updated ? `PlayStation : ${r.added} jeux ajoutés, ${r.updated} mis à jour.` : "PlayStation : tout est à jour."); }
+  };
+  const t = psn.trophies, busy = waiting || psn.busy;
+  return (
+    <section>
+      <h2>PlayStation</h2>
+      {psn.connected ? <>
+        <p><b>{psn.name}</b>{psn.level ? `, niveau ${psn.level}` : ""}{psn.games ? `, ${psn.games} jeux` : ""}{psn.last ? `. Dernière synchro le ${new Date(psn.last).toLocaleString("fr", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}` : ""}</p>
+        {t && <p className="trophies"><Trophy size={15} /> {t.platinum ?? 0} platine, {t.gold ?? 0} or, {t.silver ?? 0} argent, {t.bronze ?? 0} bronze</p>}
+        <div className="row"><button className="primary" disabled={busy} onClick={() => void go(api.psnSync())}>{busy ? "Lecture de tes jeux…" : "Synchroniser"}</button><button disabled={busy} onClick={() => void run(api.psnDisconnect())}>Déconnecter</button></div>
+        <p className="hint">L'app le refait toute seule à l'ouverture, puis toutes les 6 heures. Si tu te déconnectes, tes fiches restent.</p>
+      </> : <>
+        <p>Connecte-toi pour ajouter tous tes jeux, avec le temps joué, les trophées et les platines. Ton mot de passe est tapé sur la page de Sony, l'app ne le voit pas.</p>
+        <div className="row"><button className="primary" disabled={busy} onClick={() => void go(api.psnConnect())}>Se connecter à PlayStation</button></div>
+      </>}
+      {psn.error && <p className="error">{psn.error}</p>}
+      {(!psn.connected || psn.error) && <details><summary>La fenêtre de Sony ne marche pas ?</summary>
+        <p>Connecte-toi sur <button className="link" onClick={() => void run(api.openUrl("https://www.playstation.com"))}>playstation.com</button> dans ton navigateur, ouvre ensuite <button className="link" onClick={() => void run(api.openUrl("https://ca.account.sony.com/api/v1/ssocookie"))}>cette page de Sony</button> et colle ici ce qu'elle affiche. Ce code donne accès à ton compte : ne l'envoie à personne.</p>
+        <div className="fields"><label className="field"><span>Code NPSSO</span><input type="password" value={code} onChange={(e) => setCode(e.target.value)} /></label></div>
+        <button disabled={busy || !code.trim()} onClick={() => void go(api.psnConnect(code))}>Se connecter avec ce code</button>
+      </details>}
+    </section>
+  );
+}
+function Credits() {
+  const { run } = useStore();
+  const to = (url: string, l: string) => <button className="link" onClick={() => void run(api.openUrl(url))}>{l}</button>;
+  return (
+    <section>
+      <h2>D'où viennent les infos</h2>
+      <p>TVmaze : les horaires de diffusion des épisodes sont fournis par l'API TVmaze. {to("https://www.tvmaze.com", "tvmaze.com")}</p>
+      <p lang="en">TheTVDB: Metadata provided by TheTVDB. Please consider adding missing information or subscribing. {to("https://thetvdb.com", "thetvdb.com")}</p>
+      <p lang="en">TMDB: This product uses the TMDB API but is not endorsed or certified by TMDB. {to("https://www.themoviedb.org", "themoviedb.org")}</p>
+      <p>Aussi : AniList, Open Library, Steam, IGDB et Wikipédia.</p>
+    </section>
   );
 }
 const updateText = (u: UpdateState, key: boolean) => {

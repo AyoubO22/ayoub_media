@@ -4,7 +4,7 @@ import type { Item, Kind, Status } from "./types.ts";
 /** t : date de sortie en ms, null si elle n'est pas annoncée */
 export interface Episode { s: number; n: number; name: string; t: number | null }
 export interface Sequel { id: string; title: string; status: "encours" | "annonce" | "fini"; year?: number }
-export interface Schedule { ref: string; checked: number; ended: boolean; eps: Episode[]; sequel?: Sequel }
+export interface Schedule { ref: string; checked: number; ended: boolean; eps: Episode[]; sequel?: Sequel; /** titres français déjà demandés à TheTVDB */ fr?: boolean }
 export type Schedules = Record<string, Schedule>;
 
 export const hasEpisodes = (k: Kind) => k === "serie" || k === "anime";

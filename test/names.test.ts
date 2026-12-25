@@ -44,11 +44,11 @@ test("regroupement d'un disque", () => {
     "/Volumes/D/Films/Dune (1984).mkv", "/Volumes/D/Films/Dune (2021).mkv", "/Volumes/D/Films/Dune-sample.mkv",
     "/Volumes/D/Séries/Lost/Saison 1/01.mkv", "/Volumes/D/Séries/Lost/Saison 1/02.mkv",
     "/Volumes/D/Anime/Monster/Monster 01x01.mkv", "/Volumes/D/Mangas/Akira T01.pdf", "/Volumes/D/Livres/Dune.epub",
-    "/Volumes/D/Mangas/Akira/Chapitre 3/", "/Volumes/D/Musique/Discovery/01 One More Time.mp3",
+    "/Volumes/D/Mangas/Akira/Chapitre 3/", "/Volumes/D/Musique/Discovery/01 One More Time.mp3", "/Volumes/D/Livres audio/Germinal/01.mp3",
   ], root, [{ id: "lost", kind: "serie", title: "LOST", files: [{ path: "/Volumes/D/Séries/Lost/Saison 1/01.mkv" }] } as unknown as Item]);
   assert.deepEqual(g.map((x) => [x.kind, x.title, x.year, x.files.length, x.existingId]), [
     ["anime", "Monster", undefined, 1, undefined], ["film", "Dune", "1984", 1, undefined], ["film", "Dune", "2021", 1, undefined],
-    ["livre", "Dune", undefined, 1, undefined], ["manga", "Akira", undefined, 2, undefined],
-    ["musique", "Discovery", undefined, 1, undefined], ["serie", "Lost", undefined, 1, "lost"],
+    ["livre", "Dune", undefined, 1, undefined], ["livre", "Germinal", undefined, 1, undefined], ["manga", "Akira", undefined, 2, undefined],
+    ["serie", "Lost", undefined, 1, "lost"],
   ]);
 });

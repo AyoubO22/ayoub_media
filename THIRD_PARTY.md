@@ -35,3 +35,11 @@ https://github.com/proclus381/folio — pas de licence publiée. Son code n'est 
 ## pdf-lib
 
 https://github.com/Hopding/pdf-lib — licence MIT, © 2019 Andrew Dillon.
+
+## psn-api
+
+https://github.com/achievements-app/psn-api — la façon de se connecter à PlayStation et de lire les trophées vient de cette documentation. Aucun code n'en est repris.
+
+## TVmaze et TheTVDB
+
+Horaires des épisodes fournis par l'API TVmaze (https://www.tvmaze.com). Metadata provided by TheTVDB. Please consider adding missing information or subscribing (https://thetvdb.com).

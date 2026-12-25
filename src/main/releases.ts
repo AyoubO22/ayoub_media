@@ -1,10 +1,11 @@
-// Calendrier des épisodes : TVmaze pour les séries, AniList pour les anime. Aucun compte ni clé.
+// Calendrier des épisodes : TVmaze pour les séries, AniList pour les anime, sans clé. TheTVDB ajoute les titres français.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CatalogResult, Item, Settings } from "../shared/types.ts";
 import { code, follow, hasEpisodes, out, watched, type Schedule, type Schedules } from "../shared/episodes.ts";
 import { bestMatch, search, tmdbImdb } from "./catalogs.ts";
 import { getJson } from "./http.ts";
+import { inFrench, tvdbFrench } from "./tvdb.ts";
 
 const HOUR = 3_600_000, WEEK = 7 * 24 * HOUR;
 type Found = Omit<Schedule, "ref" | "checked">;
@@ -45,11 +46,19 @@ export async function anilistSchedules(ids: number[], by: "id" | "idMal"): Promi
   const d = await getJson("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query, variables: { ids } }) });
   return new Map((d.data?.Page?.media ?? []).map((m: any) => [m[by], fromAnilist(m)]));
 }
-export const tvmazeSchedule = async (id: string) => fromTvmaze(await getJson(`https://api.tvmaze.com/shows/${id}?embed=episodes`));
+export async function tvmazeSchedule(id: string, k: Partial<Settings> = {}): Promise<Found> {
+  const show = await getJson(`https://api.tvmaze.com/shows/${id}?embed=episodes`), found = fromTvmaze(show), tvdb = show.externals?.thetvdb;
+  if (!k.tvdbKey) return found;
+  if (!tvdb) return { ...found, fr: false };
+  // sans TheTVDB on garde les titres de TVmaze, et on redemandera
+  try { return { ...found, eps: inFrench(found.eps, await tvdbFrench(String(tvdb), k)), fr: true }; }
+  catch (e) { console.error("[tvdb]", (e as Error).message); return found; }
+}
 
 /** Numéro TVmaze d'une fiche, quelle que soit son origine. */
 async function tvmazeId(item: Item, settings: Settings): Promise<string | undefined> {
   if (item.source?.catalog === "tvmaze") return item.source.id;
+  if (item.source?.catalog === "tvdb") { const s = await getJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${item.source.id}`).catch(() => null); if (s?.id) return String(s.id); }
   if (item.source?.catalog === "tmdb-tv" && settings.tmdbKey) {
     const imdb = await tmdbImdb(item.source.id, settings.tmdbKey);
     if (imdb) { const s = await getJson(`https://api.tvmaze.com/lookup/shows?imdb=${imdb}`).catch(() => null); if (s?.id) return String(s.id); }
@@ -97,7 +106,7 @@ export class Releases {
       if (i.id === force) return true;
       if (Date.now() - (this.misses.get(i.id) ?? 0) < 12 * HOUR) return false;
       const s = this.all[i.id];
-      return !s || s.ref !== refOf(i) || Date.now() - s.checked > (s.ended ? WEEK : 12 * HOUR);
+      return !s || s.ref !== refOf(i) || (i.kind === "serie" && s.fr === undefined && Boolean(this.o.settings().tvdbKey)) || Date.now() - s.checked > (s.ended ? WEEK : 12 * HOUR);
     });
     const put = (i: Item, f: Found | undefined) => { if (f?.eps.length || f?.sequel) this.all[i.id] = { ...f, ref: refOf(i), checked: Date.now() }; else this.misses.set(i.id, Date.now()); };
     const miss = (i: Item, e: unknown) => { this.misses.set(i.id, Date.now() - 11 * HOUR); console.error("[épisodes]", i.title, (e as Error).message); };
@@ -113,7 +122,7 @@ export class Releases {
       }
     }
     for (const i of due.filter((x) => x.kind === "serie")) {
-      try { const id = await tvmazeId(i, this.o.settings()); put(i, id ? await tvmazeSchedule(id) : undefined); } catch (e) { miss(i, e); }
+      try { const id = await tvmazeId(i, this.o.settings()); const k = this.o.settings(); put(i, id ? await tvmazeSchedule(id, k) : undefined); if (k.tvdbKey && this.all[i.id]?.fr === undefined) this.misses.set(i.id, Date.now() - 11 * HOUR); } catch (e) { miss(i, e); }
       this.o.send(this.all);
       await new Promise((r) => setTimeout(r, 700));
     }

@@ -23,14 +23,14 @@ export const matches = (i: Item, q: string) => {
 export function Shelf({ kind }: { kind: Kind }) {
   const { items, open, add, play } = useStore();
   const info = kindInfo(kind);
-  const [status, setStatus] = useState<Status | "tout" | "favoris" | "fichiers">("tout");
+  const [status, setStatus] = useState<Status | "tout" | "favoris" | "fichiers" | "platine">("tout");
   const [sort, setSort] = useState<Sort>((localStorage.getItem("tri") as Sort) || "recent");
   const [flow, setFlow] = useState(localStorage.getItem("vue") !== "grille");
   const [tag, setTag] = useState("");
   const mine = useMemo(() => items.filter((i) => i.kind === kind), [items, kind]);
   const tags = useMemo(() => [...new Set(mine.flatMap((i) => i.tags))].sort((a, b) => a.localeCompare(b, "fr")), [mine]);
   const shown = useDeferredValue(useMemo(() => mine
-    .filter((i) => status === "tout" || (status === "favoris" ? i.favorite : status === "fichiers" ? i.files.length : i.status === status))
+    .filter((i) => status === "tout" || (status === "favoris" ? i.favorite : status === "platine" ? i.trophies?.platinum : status === "fichiers" ? i.files.length : i.status === status))
     .filter((i) => !tag || i.tags.includes(tag))
     .sort((SORTS[sort] ?? SORTS.recent)[1]), [mine, status, sort, tag]));
   const covers = useMemo(() => shown.map((i): CoverFlowItem => ({
@@ -44,8 +44,9 @@ export function Shelf({ kind }: { kind: Kind }) {
     <div className="empty"><h1>{info.plural}</h1><p>Cette étagère est vide. Cherche un titre dans le catalogue, ou branche un disque pour retrouver tes fichiers.</p>
       <button className="primary" onClick={() => add(kind)}><Plus size={16} /> Ajouter un {info.one}</button></div>
   );
-  const filters = [["tout", "Tout"], ...STATUSES.map((s) => [s, statusLabel(kind, s)]), ["favoris", "Favoris"], ["fichiers", "Avec fichier"]] as [typeof status, string][];
-  const count = (s: typeof status) => mine.filter((i) => s === "tout" || (s === "favoris" ? i.favorite : s === "fichiers" ? i.files.length : i.status === s)).length;
+  const filters = [["tout", "Tout"], ...STATUSES.map((s) => [s, statusLabel(kind, s)]), ["favoris", "Favoris"], ["platine", "Platine"], ["fichiers", "Avec fichier"]] as [typeof status, string][];
+  if (!mine.some((i) => i.trophies)) filters.splice(filters.findIndex((f) => f[0] === "platine"), 1);
+  const count = (s: typeof status) => mine.filter((i) => s === "tout" || (s === "favoris" ? i.favorite : s === "platine" ? i.trophies?.platinum : s === "fichiers" ? i.files.length : i.status === s)).length;
   return (
     <div className="shelf">
       {flow && <Ambient item={current} />}

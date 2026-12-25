@@ -1,4 +1,4 @@
-export type Kind = "film" | "serie" | "anime" | "manga" | "livre" | "jeu" | "musique";
+export type Kind = "film" | "serie" | "anime" | "manga" | "livre" | "jeu";
 export type Status = "envie" | "encours" | "termine" | "pause" | "abandonne";
 
 export interface FilePosition {
@@ -45,6 +45,9 @@ export interface Item {
   platform?: string;
   isbn?: string;
   steamId?: string;
+  /** le jeu chez PlayStation */
+  psnId?: string;
+  trophies?: Trophies;
   source?: { catalog: string; id: string; url?: string };
   files: MediaFile[];
   /** secondes passées par jour : { "2026-12-25": 1800 } */
@@ -72,12 +75,6 @@ export interface CatalogResult {
   isbn?: string;
   url?: string;
   steamId?: string;
-  /** musique : « Album », « Single », « Titre »… */
-  format?: string;
-  /** musique : succès du titre, de 0 à 1 */
-  popularity?: number;
-  /** musique : extrait de 30 secondes */
-  preview?: string;
 }
 
 export interface Root {
@@ -92,6 +89,8 @@ export interface Settings {
   roots: Root[];
   theme: "auto" | "dark" | "light";
   tmdbKey: string;
+  tvdbKey: string;
+  tvdbPin: string;
   igdbId: string;
   igdbSecret: string;
   steamKey: string;
@@ -100,6 +99,11 @@ export interface Settings {
   subLang: string;
   /** clé GitHub en lecture seule, pour les mises à jour */
   updateKey: string;
+}
+export interface Trophies { earned: number; total: number; platinum?: boolean; story?: boolean }
+export interface PsnState {
+  connected: boolean; busy: boolean; error?: string; name?: string; level?: number; games?: number; last?: string;
+  trophies?: { bronze?: number; silver?: number; gold?: number; platinum?: number };
 }
 export interface UpdateState {
   current: string;

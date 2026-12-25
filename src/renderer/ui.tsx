@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Heart, Star, X } from "lucide-react";
+import { Heart, Star, Trophy, X } from "lucide-react";
 import type { Item } from "../shared/types.ts";
 import { follow, watched } from "../shared/episodes.ts";
 import { bookProgress, kindInfo } from "../shared/kinds.ts";
@@ -85,6 +85,7 @@ export function Card({ item, n = 0 }: { item: Item; n?: number }) {
       <span className="card-art" data-cover={item.id} {...tilt}>
         <Cover item={item} />
         {item.favorite && <Heart className="card-fav" size={16} fill="currentColor" aria-label="Favori" />}
+        {item.trophies?.platinum && <span className="card-platine" title="Platine"><Trophy size={13} /><span className="sr">Platine</span></span>}
         {behind > 0 && <span className="card-new" title={behind > 1 ? `${behind} épisodes sortis à voir` : "1 épisode sorti à voir"}>{behind}<span className="sr"> à voir</span></span>}
         {p > 0 && p < 1 && item.status !== "termine" && <span className="bar"><i style={{ width: `${p * 100}%` }} /></span>}
       </span>
