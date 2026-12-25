@@ -1,0 +1,211 @@
+// La bibliothèque : un fichier markdown par fiche, les pochettes à côté.
+//   items/film/dune.md    covers/dune-xxxx.jpg
+// L'en-tête est du YAML dont chaque valeur est écrite en JSON, donc lisible par tout le monde.
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import type { FilePosition, FoundFile, Item, Kind } from "../shared/types.ts";
+import { KINDS, norm } from "../shared/kinds.ts";
+
+export function serialize(item: Item): string {
+  const { review, ...meta } = item;
+  const lines = Object.entries(meta)
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
+  return `---\n${lines.join("\n")}\n---\n${review ? `\n${review}\n` : ""}`;
+}
+
+export function parse(text: string): Item {
+  const m = text.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (!m) throw new Error("en-tête introuvable");
+  const meta: Record<string, unknown> = {};
+  for (const line of m[1].split("\n")) {
+    const i = line.indexOf(":");
+    if (i < 1) continue;
+    const raw = line.slice(i + 1).trim();
+    try { meta[line.slice(0, i).trim()] = JSON.parse(raw); } catch { meta[line.slice(0, i).trim()] = raw; }
+  }
+  if (!meta.id || !meta.title || !KINDS.some((k) => k.id === meta.kind)) throw new Error("id, titre ou type manquant");
+  const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  return {
+    ...(meta as unknown as Item),
+    id: String(meta.id), title: String(meta.title),
+    genres: list(meta.genres), tags: list(meta.tags), files: list(meta.files),
+    status: (meta.status as Item["status"]) ?? "envie",
+    addedAt: String(meta.addedAt ?? new Date(0).toISOString()),
+    updatedAt: String(meta.updatedAt ?? new Date(0).toISOString()),
+    review: m[2].trim(),
+  };
+}
+
+const slug = (s: string) => norm(s).replace(/\s+/g, "-").slice(0, 60) || "sans-titre";
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const byOrder = (a: { season?: number; episode?: number; path: string }, b: typeof a) =>
+  (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || a.path.localeCompare(b.path, "fr", { numeric: true });
+
+export class Library {
+  items = new Map<string, Item>();
+  /** fichiers illisibles : signalés, jamais écrasés */
+  broken: { file: string; why: string }[] = [];
+  private queue = new Map<string, Promise<void>>();
+  dir: string;
+  onChange: (change: { items?: Item[]; removed?: string[] }) => void = () => {};
+
+  constructor(dir: string) { this.dir = dir; }
+  get coversDir() { return path.join(this.dir, "covers"); }
+  private fileOf(item: Pick<Item, "id" | "kind">) { return path.join(this.dir, "items", item.kind, `${item.id}.md`); }
+
+  async load() {
+    this.items.clear();
+    this.broken = [];
+    await mkdir(this.coversDir, { recursive: true });
+    for (const k of KINDS) {
+      const dir = path.join(this.dir, "items", k.id);
+      await mkdir(dir, { recursive: true });
+      for (const name of await readdir(dir)) {
+        if (!name.endsWith(".md") || name.startsWith(".")) continue;
+        const file = path.join(dir, name);
+        try {
+          const item = parse(await readFile(file, "utf8"));
+          // le nom et le dossier du fichier font foi
+          item.id = name.slice(0, -3);
+          item.kind = k.id;
+          if (this.items.has(item.id)) throw new Error(`deux fiches portent le nom ${item.id}`);
+          this.items.set(item.id, item);
+        } catch (e) {
+          this.broken.push({ file, why: (e as Error).message });
+        }
+      }
+    }
+  }
+
+  get(id: string): Item {
+    const item = this.items.get(id);
+    if (!item) throw new Error("Cette fiche n'existe plus.");
+    return item;
+  }
+
+  /** Écritures d'une même fiche l'une après l'autre, via un fichier temporaire. */
+  private write(item: Item): Promise<void> {
+    const file = this.fileOf(item);
+    const text = serialize(item);
+    const next = (this.queue.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      await mkdir(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`;
+      await writeFile(tmp, text);
+      await rename(tmp, file);
+    });
+    this.queue.set(file, next);
+    return next;
+  }
+  async flush() { await Promise.allSettled(this.queue.values()); }
+
+  async create(data: Partial<Item> & { kind: Kind; title: string }): Promise<Item> {
+    const base = slug(data.title);
+    let id = base;
+    for (let n = 2; this.items.has(id) || KINDS.some((k) => existsSync(this.fileOf({ id, kind: k.id }))); n++) id = `${base}-${n}`;
+    const now = new Date().toISOString();
+    const item: Item = { genres: [], tags: [], files: [], status: "envie", review: "", addedAt: now, ...data, id, updatedAt: now };
+    this.items.set(id, item);
+    await this.write(item);
+    this.onChange({ items: [item] });
+    return item;
+  }
+
+  async update(id: string, patch: Partial<Item>): Promise<Item> {
+    const before = this.get(id);
+    const item: Item = { ...before, ...patch, id, updatedAt: new Date().toISOString() };
+    if (patch.status && patch.status !== before.status) {
+      if (patch.status === "encours" && !item.startedAt) item.startedAt = today();
+      if (patch.status === "termine" && !item.finishedAt) item.finishedAt = today();
+    }
+    this.items.set(id, item);
+    await this.write(item);
+    if (item.kind !== before.kind) await rm(this.fileOf(before), { force: true });
+    this.onChange({ items: [item] });
+    return item;
+  }
+
+  async remove(id: string) {
+    const item = this.get(id);
+    await this.queue.get(this.fileOf(item))?.catch(() => {});
+    await rm(this.fileOf(item), { force: true });
+    if (item.cover) await rm(path.join(this.coversDir, path.basename(item.cover)), { force: true });
+    this.items.delete(id);
+    this.onChange({ removed: [id] });
+  }
+
+  async setCover(id: string, data: Uint8Array): Promise<Item> {
+    const ext = imageExt(data);
+    if (!ext) throw new Error("Ce fichier n'est pas une image reconnue.");
+    const old = this.get(id).cover;
+    const name = `${id}-${Date.now().toString(36)}.${ext}`;
+    await mkdir(this.coversDir, { recursive: true });
+    await writeFile(path.join(this.coversDir, name), data);
+    const item = await this.update(id, { cover: name });
+    if (old && old !== name) await rm(path.join(this.coversDir, path.basename(old)), { force: true });
+    return item;
+  }
+
+  async addFiles(id: string, files: FoundFile[]): Promise<Item> {
+    const item = this.get(id);
+    const have = new Set(item.files.map((f) => f.path));
+    const added = files.filter((f) => !have.has(f.path)).map((f) => ({ ...f, id: randomUUID().slice(0, 8) }));
+    return this.update(id, { files: [...item.files, ...added].sort(byOrder) });
+  }
+
+  /** Position de lecture, avec le statut et l'avancement qui en découlent. */
+  async savePosition(id: string, fileId: string, pos: Omit<FilePosition, "at">): Promise<Item> {
+    const item = this.get(id);
+    const old = item.files.find((f) => f.id === fileId);
+    if (!old) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
+    const done = pos.done || Boolean(old.position?.done);
+    const files = item.files.map((f) => (f.id === fileId ? { ...f, position: { ...pos, done, at: new Date().toISOString() } } : f));
+    const patch: Partial<Item> = { files };
+    const doneCount = files.filter((f) => f.position?.done).length;
+    if (item.status === "envie" || item.status === "pause") patch.status = "encours";
+    if (["serie", "anime", "manga"].includes(item.kind)) patch.progress = Math.max(item.progress ?? 0, doneCount);
+    if (item.kind === "livre" && files.length === 1 && pos.total > 1 && !pos.loc) {
+      patch.progress = Math.round(pos.value);
+      patch.total ??= item.total ?? pos.total;
+    }
+    const complete = files.every((f) => f.position?.done) && (!["serie", "anime", "manga"].includes(item.kind) || files.length >= (item.total ?? 0));
+    if (complete && !old.position?.done && item.status !== "termine") patch.status = "termine";
+    return this.update(id, patch);
+  }
+
+  async setDone(id: string, fileId: string, done: boolean): Promise<Item> {
+    if (done) {
+      const f = this.get(id).files.find((x) => x.id === fileId);
+      return this.savePosition(id, fileId, { value: f?.position?.value ?? 0, total: f?.position?.total ?? 0, loc: f?.position?.loc, done: true });
+    }
+    const files = this.get(id).files.map((f) => (f.id === fileId ? { ...f, position: undefined } : f));
+    return this.update(id, { files, progress: files.filter((f) => f.position?.done).length });
+  }
+
+  /** Le disque a changé de nom ou de place : on remplace le début des chemins. */
+  async relocate(from: string, to: string): Promise<number> {
+    let n = 0;
+    for (const item of [...this.items.values()]) {
+      if (!item.files.some((f) => f.path.startsWith(`${from}/`))) continue;
+      const files = item.files.map((f) => (f.path.startsWith(`${from}/`) ? (n++, { ...f, path: to + f.path.slice(from.length) }) : f));
+      await this.update(item.id, { files });
+    }
+    return n;
+  }
+}
+
+export function imageExt(b: Uint8Array): string | null {
+  const hex = Buffer.from(b.subarray(0, 12));
+  if (hex[0] === 0xff && hex[1] === 0xd8) return "jpg";
+  if (hex.subarray(0, 4).toString("latin1") === "\x89PNG") return "png";
+  if (hex.subarray(0, 3).toString("latin1") === "GIF") return "gif";
+  if (hex.subarray(0, 4).toString("latin1") === "RIFF" && hex.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
+  if (hex.subarray(4, 12).toString("latin1") === "ftypavif") return "avif";
+  return null;
+}

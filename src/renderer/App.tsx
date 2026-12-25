@@ -1,0 +1,77 @@
+import { lazy, Suspense, useEffect } from "react";
+import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
+import { KINDS, readerFor } from "../shared/kinds.ts";
+import { api } from "./api.ts";
+import { StoreProvider, useStore, type View } from "./store.tsx";
+import { Home, Journal, Stats } from "./views/Home.tsx";
+import { Shelf } from "./views/Shelf.tsx";
+import { Disks } from "./views/Disks.tsx";
+import { Prefs } from "./views/Prefs.tsx";
+import { Panel } from "./views/Panel.tsx";
+import { AddDialog } from "./views/Add.tsx";
+import { VideoPlayer } from "./readers/Video.tsx";
+import { ComicReader } from "./readers/Comic.tsx";
+const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
+const EpubReader = lazy(() => import("./readers/Epub.tsx"));
+
+const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2, musique: Disc3 };
+
+function Side() {
+  const { view, go, items, query, setQuery, enrich } = useStore();
+  const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}><Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
+  return (
+    <nav className="side" aria-label="Navigation">
+      <div className="drag" />
+      <label className="search"><Search size={15} /><input id="recherche" type="search" placeholder="Ma bibliothèque" aria-label="Rechercher dans ma bibliothèque" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} /></label>
+      {link("accueil", "Accueil", House)}
+      <hr />
+      {KINDS.map((k) => link(k.id, k.plural, ICONS[k.id], items.filter((i) => i.kind === k.id).length))}
+      <hr />
+      {link("journal", "Journal", CalendarDays)}
+      {link("stats", "Statistiques", BarChart3)}
+      {link("disques", "Disques", HardDrive)}
+      {link("reglages", "Réglages", Gear)}
+      {enrich && <div className="enrich" role="status"><small>Fiche {enrich.done + 1} sur {enrich.total}</small><b>{enrich.title}</b><span className="bar"><i style={{ width: `${(enrich.done / enrich.total) * 100}%` }} /></span></div>}
+    </nav>
+  );
+}
+
+function Reader() {
+  const { playing, byId, play, run } = useStore();
+  const item = playing && byId.get(playing.item);
+  const file = item?.files.find((f) => f.id === playing!.file);
+  if (!item || !file) return null;
+  const type = readerFor(file.path);
+  const i = item.files.indexOf(file);
+  const next = item.files[i + 1];
+  const props = { item, file, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
+  if (type === "external") return <External onOpen={() => { play(null); void run(api.openExternal(item.id, file.id)); }} />;
+  return (
+    <div className="reader" key={file.id}>
+      <Suspense fallback={null}>
+        {type === "video" || type === "audio" ? <VideoPlayer {...props} /> : type === "comic" ? <ComicReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
+      </Suspense>
+    </div>
+  );
+}
+function External({ onOpen }: { onOpen(): void }) { useEffect(onOpen, []); return null; }
+
+function Shell() {
+  const { view, query, adding, playing, libraryError, refresh, run } = useStore();
+  return (
+    <>
+      <div className="app" inert={Boolean(playing)}>
+        <Side />
+        <main>
+          <div className="drag" />
+          {libraryError ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
+            : query.trim() || view === "accueil" ? <Home /> : view === "journal" ? <Journal /> : view === "stats" ? <Stats /> : view === "disques" ? <Disks /> : view === "reglages" ? <Prefs /> : <Shelf key={view} kind={view} />}
+        </main>
+        <Panel />
+        {adding && <AddDialog />}
+      </div>
+      <Reader />
+    </>
+  );
+}
+export const App = () => <StoreProvider><Shell /></StoreProvider>;

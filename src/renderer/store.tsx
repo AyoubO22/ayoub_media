@@ -1,0 +1,97 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Item, Kind, Root, Settings } from "../shared/types.ts";
+import { api, bridge } from "./api.ts";
+
+export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
+interface Store {
+  items: Item[]; byId: Map<string, Item>; settings: Settings; roots: Root[]; setRoots(r: Root[]): void;
+  broken: { file: string; why: string }[]; libraryError: string;
+  enrich: { done: number; total: number; title: string } | null;
+  view: View; go(v: View): void; query: string; setQuery(q: string): void;
+  openId: string | null; open(id: string | null): void;
+  playing: { item: string; file: string } | null; play(p: { item: string; file: string } | null): void;
+  adding: Kind | null; add(k: Kind | null): void;
+  toast(msg: string, bad?: boolean): void;
+  /** lance une action et affiche son erreur éventuelle */
+  run<T>(p: Promise<T>): Promise<T | undefined>;
+  save(patch: Partial<Settings>): Promise<void>; refresh(): Promise<void>;
+}
+const Ctx = createContext<Store>(null!);
+export const useStore = () => useContext(Ctx);
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<{ settings: Settings; broken: Store["broken"]; error: string } | null>(null);
+  const [byId, setById] = useState<Map<string, Item>>(new Map());
+  const [roots, setRoots] = useState<Root[]>([]);
+  const [enrich, setEnrich] = useState<Store["enrich"]>(null);
+  const [view, setView] = useState<View>("accueil");
+  const [query, setQuery] = useState("");
+  const [openId, open] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<Store["playing"]>(null);
+  const [adding, add] = useState<Kind | null>(null);
+  const [toasts, setToasts] = useState<{ id: number; msg: string; bad: boolean }[]>([]);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  const toast = useCallback((msg: string, bad = false) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t.slice(-2), { id, msg, bad }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), bad ? 8000 : 4000);
+  }, []);
+  const run = useCallback(async <T,>(p: Promise<T>) => {
+    try { return await p; } catch (e) { toast((e as Error).message, true); return undefined; }
+  }, [toast]);
+  const refresh = useCallback(async () => {
+    const r = await api.init();
+    setById(new Map(r.items.map((i) => [i.id, i])));
+    setRoots(r.roots);
+    setData({ settings: r.settings, broken: r.broken, error: r.error });
+  }, []);
+  const go = useCallback((v: View) => { setView(v); setQuery(""); open(null); }, []);
+  // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
+  const play = useCallback((p: Store["playing"]) => {
+    if (!p) { setPlaying(null); void api.releaseFiles(); return; }
+    void run(api.checkFile(p.item, p.file)).then((ok) => { if (ok) setPlaying(p); });
+  }, [run]);
+  const save = useCallback(async (patch: Partial<Settings>) => {
+    const settings = await api.setSettings(patch);
+    setData((d) => d && { ...d, settings });
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    return bridge.on((name, d) => {
+      if (name === "items") setById((m) => {
+        const next = new Map(m);
+        for (const i of d.items ?? []) next.set(i.id, i);
+        for (const id of d.removed ?? []) next.delete(id);
+        return next;
+      });
+      if (name === "roots") setRoots(d);
+      if (name === "enrich") setEnrich(d);
+      if (name === "go") {
+        if (d === "ajouter") add(["accueil", "journal", "stats", "disques", "reglages"].includes(viewRef.current) ? "film" : (viewRef.current as Kind));
+        else if (d === "recherche") document.querySelector<HTMLInputElement>("#recherche")?.focus();
+        else go(d);
+      }
+    });
+  }, [refresh, go]);
+
+  const theme = data?.settings.theme;
+  useEffect(() => {
+    const mq = matchMedia("(prefers-color-scheme: light)");
+    const set = () => { document.documentElement.dataset.cfTheme = theme === "light" || (theme !== "dark" && mq.matches) ? "light" : "dark"; };
+    set();
+    mq.addEventListener("change", set);
+    return () => mq.removeEventListener("change", set);
+  }, [theme]);
+
+  const items = useMemo(() => [...byId.values()], [byId]);
+  if (!data) return null;
+  return (
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, adding, add, toast, run, save, refresh }}>
+      {children}
+      <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
+    </Ctx.Provider>
+  );
+}

@@ -1,1 +1,40 @@
-# ayoub_media
+# Ayoub Media
+
+Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app Mac, avec tes notes, tes avis et des lecteurs intégrés.
+
+- **Bibliothèque** : recherche dans les catalogues, pochettes, note sur 5 par demi-étoiles, avis, dates, statut, favoris, étiquettes, journal par année, statistiques. Vue Cover Flow ou grille.
+- **Disque dur** : l'app analyse un disque ou un dossier, regroupe les épisodes et les tomes, et rattache les fichiers aux fiches. Rien n'est déplacé ni copié.
+- **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
+- **Lecture** : PDF, EPUB, mangas en CBZ, CBR ou dossier d'images (droite à gauche, double page, défilement).
+- **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
+
+Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix…) ne s'ouvrent pas. Les sous-titres en images (PGS, VobSub) demandent une autre app, comme IINA ou VLC, qu'on peut ouvrir depuis la fiche.
+
+## Installer
+
+Sur GitHub, onglet **Actions**, ouvre la dernière exécution « App Mac » réussie et télécharge `Ayoub-Media-puce-Apple` (Mac M1 et suivants) ou `Ayoub-Media-Intel`. Ouvre le `.dmg` et glisse l'app dans Applications.
+
+L'app n'est pas signée par un compte développeur Apple payant : au premier lancement, macOS la bloque. Va dans Réglages Système → Confidentialité et sécurité, puis « Ouvrir quand même ».
+
+Ou depuis le code, avec Node 22.18 ou plus récent :
+
+```sh
+npm install
+npm start        # lancer
+npm run dist     # fabriquer le .dmg dans release/
+```
+
+## Tes données
+
+Une fiche par fichier markdown, dans `~/Ayoub Media` (modifiable dans les Réglages) :
+
+```
+items/film/dune.md      en-tête (titre, note, dates, fichiers…) puis ton avis
+covers/dune-xxxx.jpg
+```
+
+Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Ayoub Media/settings.json`.
+
+## Développer
+
+`npm run typecheck`, `npm test`, et `npm run e2e` (essai complet dans l'app, demande Playwright). Code repris d'autres projets : voir [THIRD_PARTY.md](THIRD_PARTY.md).
