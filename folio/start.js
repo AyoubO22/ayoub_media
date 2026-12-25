@@ -47,7 +47,9 @@ export async function startApp(app) {
   }
   // la page : un numéro, ou une part du livre venue de la lecture classique
   const part = Number(q.get('part'));
-  const page = Number(q.get('page')) || (part ? Math.max(1, Math.round(part * meta.pages)) : 0);
+  let page = Number(q.get('page')) || (part ? Math.max(1, Math.round(part * meta.pages)) : 0);
+  const of = Number(q.get('of'));
+  if (of && of !== meta.pages) page = Math.max(1, Math.round((page / of) * meta.pages));
   if (page > 1 && pageOf(fromOf(meta), meta.pages, meta.spread) !== page) {
     meta.spread = spreadOf(fromOf(meta), page);
     delete meta.side;
@@ -96,6 +98,23 @@ export async function startApp(app) {
   classic.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></svg>';
   classic.addEventListener('click', () => { r.saveNow?.(); say('classic'); });
   document.getElementById('settings-btn').before(classic);
+
+  // Agrandi, le haut ou le bas de la page sort de la fenêtre : un bouton ramène la page entière,
+  // et un petit pincement involontaire sur le trackpad s'annule tout seul.
+  const whole = document.createElement('button');
+  whole.type = 'button';
+  whole.id = 'page-entiere';
+  whole.textContent = 'Voir toute la page';
+  whole.hidden = true;
+  whole.addEventListener('click', () => r.home());
+  document.body.append(whole);
+  setInterval(() => { whole.hidden = !(r.isOpen && r.phase === 'reading' && r.zoomed); }, 200);
+  let calm = 0;
+  addEventListener('wheel', (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    clearTimeout(calm);
+    calm = setTimeout(() => { if (r.isOpen && r.phase === 'reading' && !r.solo && r.zoomTarget !== 1 && r.zoomTarget < 1.3) r.home(); }, 350);
+  }, { passive: true });
 
   app.openBookById(meta.id);
   const t = setInterval(() => {

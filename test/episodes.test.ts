@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { follow, rankOf } from "../src/shared/episodes.ts";
+import { follow, justOut, rankOf } from "../src/shared/episodes.ts";
 import { fromAnilist, fromTvmaze } from "../src/main/releases.ts";
 
 const day = 86_400_000;
@@ -32,4 +32,12 @@ test("anime AniList : en cours, fini, suite", () => {
   const s = { ref: "x", checked: 0, ...fromAnilist({ status: "FINISHED", episodes: 26, endDate: { year: 1999, month: 4, day: 24 } }) };
   assert.equal(follow({ status: "termine", finishedAt: "2020-01-01", addedAt: "2020-01-01" }, s, Date.now()).behind, 0);
   assert.equal(follow({ status: "encours", progress: 10, addedAt: "2020-01-01" }, s, Date.now()).next?.n, 11);
+});
+
+test("pastille du Dock : une longue série en retard ne compte pas, un nouvel épisode attendu si", () => {
+  const now = Date.parse("2026-12-25T12:00:00Z"), week = 7 * 86_400_000;
+  const sch = { ref: "", checked: 0, ended: false, eps: Array.from({ length: 1181 }, (_, i) => ({ s: 1, n: i + 1, name: "", t: now - 3_600_000 - (1179 - i) * week })) };
+  const at = (progress: number) => justOut({ status: "encours", progress, addedAt: "2026-01-01" }, sch, now);
+  assert.equal(at(0), false); assert.equal(at(900), false);
+  assert.equal(at(1179), true); assert.equal(at(1180), false);
 });

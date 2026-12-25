@@ -34,5 +34,11 @@ export function follow(item: Pick<Item, "status" | "progress" | "finishedAt" | "
   };
 }
 
+/** Un nouvel épisode vient de sortir et je n'attendais que lui : les séries en retard de longue date ne comptent pas. */
+export function justOut(item: Parameters<typeof follow>[0], sch: Schedule, now: number): boolean {
+  const { behind, next } = follow(item, sch, now);
+  return behind > 0 && Boolean(next?.t) && now - next!.t! < 14 * 86_400_000;
+}
+
 /** Une série d'une seule saison se passe du numéro de saison. */
 export const code = (e: Episode, sch: Schedule) => (sch.eps[sch.eps.length - 1].s > 1 ? `S${e.s} É${e.n}` : `Épisode ${e.n}`);

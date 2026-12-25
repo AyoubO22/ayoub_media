@@ -263,8 +263,19 @@ try {
     const b = await at3d(() => ({ pages: window.folio.metas[0].pages, author: window.folio.metas[0].author, toc: window.folio.metas[0].outline.map((o) => [o.title, o.page]) }));
     console.log("    ", JSON.stringify(b));
     assert.ok(b.pages >= 6 && b.pages < 40); assert.deepEqual(b.toc.map((t) => t[0]), ["Chapitre 1", "Chapitre 2", "Chapitre 3"]);
+    // le livre impose des marges nulles : les nôtres doivent tenir, sans perdre un mot
+    const dir = path.join(tmp, "data/cache/pages"), pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await readFile(path.join(dir, (await readdir(dir)).find((n) => n.endsWith(".pdf"))))), verbosity: 0 }).promise;
+    for (let n = 1; n <= doc.numPages; n++) { const p = await doc.getPage(n); assert.deepEqual(p.view.slice(2).map(Math.round), [420, 595]); for (const t of (await p.getTextContent()).items) if (t.str.trim()) { const [x, y] = t.transform.slice(4); assert.ok(y >= 49 && y <= 545 && x >= 41 && x <= 378, `page ${n} : « ${t.str} » hors des marges (${x}, ${y})`); } }
     await at3d(() => window.folio.reader.goToPage(window.folio.metas[0].outline[1].page + 1));
     await page.waitForTimeout(2500); await shot("08-folio-epub");
+    // un petit pincement s'annule ; agrandi pour de bon, un bouton ramène toute la page
+    const pinch = (d) => folio().evaluate((dy) => document.querySelector("canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: dy, ctrlKey: true, clientX: innerWidth / 2, clientY: innerHeight / 2, bubbles: true, cancelable: true })), d);
+    await pinch(-10); await until("agrandi", () => at3d(() => window.folio.reader.zoomTarget > 1.02)); await until("revenu", () => at3d(() => window.folio.reader.zoomTarget === 1));
+    for (let k = 0; k < 6; k++) await pinch(-10);
+    await folio().locator("#page-entiere").waitFor(); await page.waitForTimeout(600); assert.ok(await at3d(() => window.folio.reader.zoomTarget > 1.3)); await shot("08-folio-agrandi");
+    await folio().locator("#page-entiere").click({ force: true }); await until("page entière", () => at3d(() => window.folio.reader.zoomTarget === 1));
+    await folio().locator("#page-entiere").waitFor({ state: "hidden" });
     const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.loc?.startsWith("folio:") && x.files[0].position.value > 20 && x; });
     await folio().locator("#classique").click({ force: true });
     await until("classique, même endroit", async () => Math.abs(parseInt(await page.locator(".pct").innerText()) - i.files[0].position.value) < 14);

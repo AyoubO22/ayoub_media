@@ -10,7 +10,9 @@ import { epubChapters, openZip, type Zip } from "./archive.ts";
 
 const MIMES: Record<string, string> = { xhtml: "application/xhtml+xml", html: "application/xhtml+xml", htm: "text/html", xml: "application/xhtml+xml", css: "text/css", svg: "image/svg+xml", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", otf: "font/otf", ttf: "font/ttf", woff: "font/woff", woff2: "font/woff2" };
 // 1 px devient 1 point grâce à « scale » à l'impression
-const STYLE = `html, body { margin: 0 !important; padding: 0 !important; background: none !important; writing-mode: horizontal-tb !important; width: auto !important; height: auto !important; columns: auto !important; }
+// (certains livres imposent leurs propres marges d'impression : les nôtres passent devant)
+const STYLE = `@page { size: 420pt 595pt !important; margin: 50pt 42pt !important; }
+html, body { margin: 0 !important; padding: 0 !important; background: none !important; writing-mode: horizontal-tb !important; width: auto !important; height: auto !important; columns: auto !important; }
 body { font: 12px/1.5 "Iowan Old Style", Georgia, "Liberation Serif", serif; color: #000; text-align: justify; hyphens: auto; }
 p { orphans: 2; widows: 2; }
 h1, h2, h3, h4 { break-after: avoid; text-align: start; }
@@ -39,7 +41,7 @@ function room() {
 const running = new Map<string, Promise<string>>();
 export async function epubPdf(file: string, cacheDir: string, progress: (part: number) => void): Promise<string> {
   const s = await stat(file);
-  const key = createHash("sha1").update(`1|${file}|${s.size}|${s.mtimeMs}`).digest("hex");
+  const key = createHash("sha1").update(`2|${file}|${s.size}|${s.mtimeMs}`).digest("hex");
   const dir = path.join(cacheDir, "pages"), out = path.join(dir, `${key}.pdf`);
   if (await stat(out).catch(() => null)) { void utimes(out, new Date(), new Date()).catch(() => {}); return out; }
   let p = running.get(key);
@@ -70,7 +72,7 @@ async function layOut(file: string, key: string, out: string, progress: (part: n
       try {
         await win.loadURL(`epub://${host}/${c.path.split("/").map(encodeURIComponent).join("/")}`);
         await win.webContents.insertCSS(STYLE);
-        const data = await win.webContents.printToPDF({ pageSize: { width: 420 / 72, height: 595 / 72 }, margins: { top: 50 / 72, bottom: 50 / 72, left: 42 / 72, right: 42 / 72 }, scale: 96 / 72, printBackground: true });
+        const data = await win.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true });
         const part = await PDFDocument.load(data);
         const at = book.getPageCount();
         for (const page of await book.copyPages(part, part.getPageIndices())) book.addPage(page);

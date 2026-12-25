@@ -35,7 +35,8 @@ export function FolioReader({ item, file, onClose, onClassic }: ReaderProps & { 
       if (!on) return;
       const p = file.position && !file.position.done ? file.position : undefined;
       const q = new URLSearchParams({ ref: `${item.id}/${file.id}`, src: `app://local/pages/${encodeURIComponent(item.id)}/${file.id}`, title: item.files.filter((f) => ["pdf", "epub"].includes(readerFor(f.path))).length > 1 ? `${item.title}, ${file.label}` : item.title, author: item.creator ?? "" });
-      const at = p?.loc?.match(/^folio:(\d+)\//)?.[1];
+      const [, at, of] = p?.loc?.match(/^folio:(\d+)\/(\d+)/) ?? [];
+      if (of) q.set("of", of); // le livre a pu être remis en pages depuis
       if (p && (at || !epub)) q.set("page", at ?? String(p.value));
       else if (p) q.set("part", String(p.value / 100));
       if (document.documentElement.dataset.cfTheme !== "light") q.set("sombre", "1");

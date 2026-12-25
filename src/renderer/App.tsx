@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
-import { follow, watched } from "../shared/episodes.ts";
+import { justOut } from "../shared/episodes.ts";
 import { StoreProvider, useStore, type View } from "./store.tsx";
 import { Home, Journal, Stats } from "./views/Home.tsx";
 import { Shelf } from "./views/Shelf.tsx";
@@ -103,10 +103,10 @@ function DropZone() {
   if (!on) return null;
   return <div className="drop"><div><HardDrive size={30} /><b>{openId ? `Rattacher à « ${byId.get(openId)?.title} »` : "Lâche tes fichiers ici"}</b><small>Ils restent là où ils sont rangés.</small></div></div>;
 }
-/** Nombre d'épisodes sortis à voir, sur l'icône du Dock. */
+/** Sur l'icône du Dock : les séries en cours dont un épisode vient de sortir. */
 function Badge() {
   const { items, schedule } = useStore();
-  const n = items.reduce((s, i) => { const c = i.status === "encours" && watched(i.status) ? schedule(i) : undefined; return s + (c?.eps.length ? follow(i, c, Date.now()).behind : 0); }, 0);
+  const n = items.filter((i) => { const c = i.status === "encours" ? schedule(i) : undefined; return c && justOut(i, c, Date.now()); }).length;
   useEffect(() => { void api.badge(n); }, [n]);
   return null;
 }

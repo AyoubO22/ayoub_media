@@ -11,7 +11,7 @@ Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
 - **Livres** : PDF et EPUB ouverts comme de vrais livres en 3D (Folio), avec stylos, surligneurs et marque-pages. Une lecture classique reste à un clic (taille du texte, recherche, lire en écoutant).
 - **Mangas** : PDF, CBZ, CBR ou dossier d'images ; la page se courbe et suit la main, de droite à gauche, avec bande de vignettes et aperçu.
-- **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, épisodes à voir sur l'icône du Dock.
+- **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, séries avec un nouvel épisode sur l'icône du Dock.
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
 
 Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix…) ne s'ouvrent pas. Les sous-titres en images (PGS, VobSub) demandent une autre app, comme IINA ou VLC, qu'on peut ouvrir depuis la fiche.
