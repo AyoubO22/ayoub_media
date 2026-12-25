@@ -27,15 +27,13 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   const live = useRef({ save: pos.save, move: (_d: number) => {} });
   live.current.save = pos.save;
   const [ready, setReady] = useState(false);
-  // un redimensionnement revient à la dernière page connue : il doit attendre que le saut en cours soit arrivé
-  const arriving = useRef<Promise<unknown>>(Promise.resolve());
-  const jump = (target: string) => {
+  // epub.js revient à la dernière page connue après un redimensionnement : tant qu'un saut n'est pas arrivé, il doit viser sa destination
+  const goal = useRef<{ target: string } | null>(null);
+  const jump = async (target: string) => {
     const r = rend.current;
-    if (!r) return Promise.resolve();
-    let done = () => {};
-    arriving.current = new Promise<void>((ok) => { done = ok; setTimeout(ok, 1500); });
-    r.once("relocated", done);
-    return r.display(target);
+    if (!r) return;
+    const mine = (goal.current = { target });
+    try { await r.display(target); } finally { window.setTimeout(() => { if (goal.current === mine) goal.current = null; }, 1000); }
   };
   const along = useReadAlong({ item, file, box, book, rend, jump });
 
@@ -81,7 +79,7 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
     r.on("relocated", report);
     r.on("keydown", (e: KeyboardEvent) => window.dispatchEvent(new KeyboardEvent("keydown", { key: e.key })));
     void r.display(cfi.current).catch(() => r.display());
-    const ro = new ResizeObserver(() => void arriving.current.then(() => { if (rend.current !== r) return; const n = box.current; if (n && n.clientWidth) try { r.resize(n.clientWidth, n.clientHeight); } catch { /* pas encore affiché */ } }));
+    const ro = new ResizeObserver(() => { const n = box.current; if (n && n.clientWidth) try { (r as unknown as { resize(w: number, h: number, target?: string): void }).resize(n.clientWidth, n.clientHeight, goal.current?.target); } catch { /* pas encore affiché */ } });
     ro.observe(box.current!);
     return () => { ro.disconnect(); r.destroy(); rend.current = null; };
   }, [ready, flow]);
@@ -89,7 +87,7 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   useEffect(() => { rend.current?.themes.fontSize(`${size}%`); }, [size]);
   useEffect(() => { rend.current?.themes.font(FONTS[font] || "inherit"); }, [font]);
 
-  const move = (d: number) => { along.moved(); void (d > 0 ? rend.current?.next() : rend.current?.prev()); };
+  const move = (d: number) => { along.moved(); goal.current = null; void (d > 0 ? rend.current?.next() : rend.current?.prev()); };
   useKeys({ ArrowLeft: () => move(-1), ArrowRight: () => move(1), " ": () => move(1), PageDown: () => move(1), PageUp: () => move(-1), "+": () => setSize(Math.min(220, size + 10)), "-": () => setSize(Math.max(70, size - 10)), f: toggleFull, n: () => onNext?.(), Escape: closeOr(onClose) });
   const tree = (l: NavItem[]) => <ul>{l.map((t) => <li key={t.id + t.href}><button onClick={() => { along.moved(); void jump(t.href); }}>{t.label.trim()}</button>{(t.subitems?.length ?? 0) > 0 && tree(t.subitems!)}</li>)}</ul>;
   return (

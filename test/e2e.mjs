@@ -299,6 +299,35 @@ try {
     await page.evaluate((x) => window.bridge.call("remove", [x]), i.id);
     assert.equal((await readdir(path.join(tmp, "biblio/sync"))).length, 0);
   });
+  await step("lire en écoutant : sommaire ouvert, choisi et refermé très vite", async () => {
+    const dir = path.join(tmp, "Sommaire");
+    await makeAudiobook(dir);
+    await attach("Sommaire", path.join(dir, "Le Carnet.epub"));
+    await page.locator(".hero .primary").click();
+    const first = { 1: "Tous droits réservés", 2: "Madeleine ferma", 3: "couverte d'herbe", 4: "elle découvrit un carnet" };
+    await page.frameLocator(".epub-box iframe").first().getByText("Tous droits").waitFor();
+    // un Mac chargé : c'est là que les sauts et les redimensionnements se croisent
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    for (const [k, wait] of [[4, 0], [2, 20], [3, 40], [1, 60], [4, 80], [3, 100], [2, 130], [4, 160], [1, 200], [3, 250]]) {
+      // dans la page elle-même : plus vite que n'importe quelle main
+      await page.evaluate(async ([n, ms]) => {
+        const toc = () => document.querySelector('[aria-label="Sommaire"][aria-pressed]');
+        const pause = () => new Promise((r) => setTimeout(r, ms));
+        toc().click();
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        await pause();
+        [...document.querySelectorAll(".toc button")].find((b) => b.textContent === `Chapitre ${n}`).click();
+        await pause();
+        toc().click();
+      }, [k, wait]);
+      await page.waitForTimeout(1300);
+      const text = await page.evaluate(() => [...document.querySelectorAll(".epub-box iframe")].map((f) => f.contentDocument.body.textContent).join(" "));
+      assert.ok(text.includes(first[k]), `chapitre ${k} demandé (${wait} ms), obtenu : ${text.trim().slice(0, 50)}`);
+    }
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await closeReader();
+  });
   await step("lire en écoutant : EPUB déjà synchronisé", async () => {
     const f = path.join(tmp, "Petit Quai.epub");
     await makeOverlay(f);
