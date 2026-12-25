@@ -1,5 +1,5 @@
 // Mises à jour automatiques. Le système d'Apple (Squirrel) exige un compte développeur payant ;
-// ici l'app prend la dernière version dont tous les essais ont réussi sur GitHub, la vérifie et se remplace en se fermant.
+// ici l'app prend la dernière release GitHub, publiée depuis main quand tous les essais ont réussi, la vérifie et se remplace en se fermant.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
@@ -14,34 +14,50 @@ import type { UpdateState } from "../shared/types.ts";
 const sh = promisify(execFile);
 const REPO = "https://api.github.com/repos/ayoubo22/ayoub_media";
 const APP = "Ayoub Media.app", ID = "com.ayoubo22.ayoubmedia";
-export interface Offer { n: number; version: string; url: string; sha256: string; size: number }
+export interface Offer { n: number; version: string; url: string; sha256: string; size: number; /** une release donne le .dmg, une fabrication un .zip qui le contient */ dmg?: boolean }
 
 /** Les versions sont « 1.0.N », N étant le numéro de fabrication sur GitHub. */
 export const buildNumber = (v: string) => Number(v.match(/^1\.0\.(\d+)$/)?.[1] ?? 0);
 
+class NoAccess extends Error {}
 async function ask(url: string, key: string) {
   const r = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: "application/vnd.github+json", "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
   if (r.status === 401) throw new Error("GitHub refuse la clé : elle est fausse ou périmée. Crée-en une nouvelle.");
-  if (r.status === 403 || r.status === 404) throw new Error("La clé ne donne pas accès aux versions de l'app. Vérifie le dépôt choisi et le droit « Actions ».");
+  if (r.status === 403 || r.status === 404) throw new NoAccess("La clé ne donne pas accès aux versions de l'app. Vérifie le dépôt choisi et le droit « Contents ».");
   if (!r.ok) throw new Error(`GitHub a répondu ${r.status}. Nouvel essai plus tard.`);
   return r.json() as Promise<any>;
 }
-/** La plus récente fabrication réussie, si elle est plus récente que `mine`. */
+const SHA = /^sha256:[0-9a-f]{64}$/;
+/** La release la plus récente, si elle est plus récente que `mine`. Une ancienne clé, sans le droit de lire les releases, passe par les fabrications. */
 export async function findUpdate(key: string, mine: number, arch: string, base = REPO): Promise<Offer | null> {
+  let all: any[] = [];
+  try { all = await ask(`${base}/releases?per_page=20`, key); } catch (e) { if (!(e instanceof NoAccess)) throw e; }
+  const name = `${arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel"}.dmg`;
+  const list = all.filter((r) => !r.draft && !r.prerelease).map((r) => ({ n: buildNumber(String(r.tag_name).replace(/^v/, "")), assets: r.assets as any[] })).filter((r) => r.n).sort((a, b) => b.n - a.n);
+  if (!list.length) return fromRuns(key, mine, arch, base);
+  for (const r of list) {
+    if (r.n <= mine) break;
+    const a = r.assets.find((x) => x.name === name && x.state === "uploaded" && SHA.test(x.digest ?? ""));
+    if (a) return { n: r.n, version: `1.0.${r.n}`, url: `${base}/releases/assets/${a.id}`, sha256: a.digest.slice(7), size: a.size, dmg: true };
+  }
+  return null;
+}
+/** La plus récente fabrication réussie de main, si elle est plus récente que `mine`. */
+async function fromRuns(key: string, mine: number, arch: string, base: string): Promise<Offer | null> {
   const name = arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel";
-  const { workflow_runs: runs } = await ask(`${base}/actions/workflows/mac.yml/runs?status=success&per_page=20`, key);
+  const { workflow_runs: runs } = await ask(`${base}/actions/workflows/mac.yml/runs?branch=main&status=success&per_page=20`, key);
   // jamais une copie du dépôt faite par quelqu'un d'autre
   const own = runs.filter((r: any) => r.conclusion === "success" && r.run_number > mine && r.head_repository?.id === r.repository?.id).sort((a: any, b: any) => b.run_number - a.run_number);
   for (const r of own) {
     const { artifacts } = await ask(`${base}/actions/runs/${r.id}/artifacts?per_page=30`, key);
-    const a = artifacts.find((x: any) => x.name === name && !x.expired && /^sha256:[0-9a-f]{64}$/.test(x.digest ?? ""));
+    const a = artifacts.find((x: any) => x.name === name && !x.expired && SHA.test(x.digest ?? ""));
     if (a) return { n: r.run_number, version: `1.0.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
   }
   return null;
 }
 /** Télécharge et compare l'empreinte. GitHub renvoie vers un autre serveur, qui ne doit pas recevoir la clé. */
 export async function download(o: Offer, key: string, file: string, progress: (part: number) => void) {
-  const first = await fetch(o.url, { redirect: "manual", headers: { authorization: `Bearer ${key}`, "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  const first = await fetch(o.url, { redirect: "manual", headers: { authorization: `Bearer ${key}`, ...(o.dmg ? { accept: "application/octet-stream" } : {}), "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
   await first.body?.cancel();
   const to = first.headers.get("location");
   if (!to) throw new Error(`Téléchargement refusé par GitHub (${first.status}).`);
@@ -102,10 +118,12 @@ export class Updater {
       const offer = await findUpdate(key, Math.max(buildNumber(this.o.version), buildNumber(this.ready)), process.arch, this.o.base);
       if (!offer) { if (!this.ready) this.set({ step: "ajour" }); return this.state; }
       work = await mkdtemp(path.join(this.o.dir, "encours-"));
-      const zip = path.join(work, "version.zip");
+      await mkdir(path.join(work, "zip"));
+      const got = offer.dmg ? path.join(work, "zip", "version.dmg") : path.join(work, "version.zip");
       let shown = -1;
-      await download(offer, key, zip, (p) => { const pct = Math.floor(p * 100); if (pct !== shown) { shown = pct; this.set({ step: "telecharge", version: offer.version, pct }); } });
-      await this.unpack(zip, work, offer.version);
+      await download(offer, key, got, (p) => { const pct = Math.floor(p * 100); if (pct !== shown) { shown = pct; this.set({ step: "telecharge", version: offer.version, pct }); } });
+      if (!offer.dmg) await sh("/usr/bin/ditto", ["-x", "-k", got, path.join(work, "zip")]);
+      await this.unpack(work, offer.version);
       const old = this.ready;
       await mkdir(path.join(this.o.dir, offer.version), { recursive: true });
       await rename(path.join(work, APP), path.join(this.o.dir, offer.version, APP));
@@ -138,8 +156,7 @@ export class Updater {
     try { await sh("/usr/bin/xattr", ["-dr", "com.apple.quarantine", home]); } catch (e) { console.error("[maj]", (e as Error).message); throw new Error("macOS a refusé. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis réessaie."); }
     spawn("/bin/sh", ["-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"', "maj", String(process.pid), home], { detached: true, stdio: "ignore" }).unref();
   }
-  private async unpack(zip: string, work: string, version: string) {
-    await sh("/usr/bin/ditto", ["-x", "-k", zip, path.join(work, "zip")]);
+  private async unpack(work: string, version: string) {
     const dmg = (await readdir(path.join(work, "zip"))).find((n) => n.endsWith(".dmg"));
     if (!dmg) throw new Error("Cette version ne contient pas l'app.");
     const mount = path.join(work, "disque"), app = path.join(work, APP);

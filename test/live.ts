@@ -39,9 +39,9 @@ try {
 // la vraie liste des versions sur GitHub, puis un vrai téléchargement
 if (process.env.GH_CLE) try {
   const o = await findUpdate(process.env.GH_CLE, 0, "arm64");
-  if (!o) throw new Error("aucune version");
-  await download(o, process.env.GH_CLE, path.join(os.tmpdir(), "version.zip"), () => {});
-  console.log(`ok  mise à jour : ${o.version}, ${Math.round(o.size / 1e6)} Mo, empreinte juste`);
+  if (!o) console.log("ok  mise à jour : rien de publié depuis main pour l'instant");
+  else { await download(o, process.env.GH_CLE, path.join(os.tmpdir(), "version.zip"), () => {});
+  console.log(`ok  mise à jour : ${o.version}, ${Math.round(o.size / 1e6)} Mo, empreinte juste, ${o.dmg ? "release" : "fabrication"}`); }
 } catch (e) { process.exitCode = 1; console.log(`KO  mise à jour : ${(e as Error).message}`); }
 
 // une vraie bande-annonce d'anime

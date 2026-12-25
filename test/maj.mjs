@@ -27,10 +27,15 @@ async function build(n) {
   x("hdiutil", ["create", "-srcfolder", d, "-volname", "Ayoub Media", "-format", "UDRO", path.join(tmp, `${n}.dmg`)], { stdio: "ignore" });
   x("ditto", ["-c", "-k", path.join(tmp, `${n}.dmg`), path.join(tmp, `${n}.zip`)]);
   const zip = await readFile(path.join(tmp, `${n}.zip`));
-  return { n, zip, digest: `sha256:${createHash("sha256").update(zip).digest("hex")}` };
+  const dmg = await readFile(path.join(tmp, `${n}.dmg`));
+  return { n, dmg, dmgDigest: `sha256:${createHash("sha256").update(dmg).digest("hex")}`, zip, digest: `sha256:${createHash("sha256").update(zip).digest("hex")}` };
 }
 let offer = await build(90001);
 const srv = createServer((q, r) => {
+  // la première version vient d'une fabrication (clé sans accès aux releases), la seconde d'une release
+  if (/\/releases\?/.test(q.url)) return offer.n === 90001 ? r.writeHead(403).end("{}") : r.end(JSON.stringify([{ tag_name: `v1.0.${offer.n}`, assets: ["Ayoub-Media-puce-Apple.dmg", "Ayoub-Media-Intel.dmg"].map((name) => ({ id: 1, name, state: "uploaded", digest: offer.dmgDigest, size: offer.dmg.length })) }]));
+  if (/\/releases\/assets/.test(q.url)) return q.headers.accept === "application/octet-stream" ? r.writeHead(302, { location: "/d" }).end() : r.end("{}");
+  if (q.url === "/d") return r.end(offer.dmg);
   if (q.url.startsWith("/f")) return r.end(offer.zip);
   if (q.url.endsWith("/zip")) return r.writeHead(302, { location: "/f" }).end();
   r.end(JSON.stringify(/artifacts/.test(q.url) ? { artifacts: ["Ayoub-Media-puce-Apple", "Ayoub-Media-Intel"].map((name) => ({ id: 1, name, expired: false, digest: offer.digest, size_in_bytes: offer.zip.length })) }

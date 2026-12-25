@@ -87,8 +87,8 @@ export function Prefs() {
       <section>
         <h2>Mises à jour</h2>
         <p>L'app cherche les nouvelles versions toute seule et les installe quand tu la quittes. Il lui faut une clé GitHub, à coller une seule fois. Elle permet seulement de lire les versions fabriquées.</p>
-        <p>{site("https://github.com/settings/personal-access-tokens/new?name=Mises+a+jour+Mac&expires_in=366&actions=read", "Créer la clé sur GitHub")}</p>
-        <p className="hint">« Repository access » : choisis « Only select repositories », puis ayoub_media. « Permissions » : « Actions » en « Read-only ». Clique sur « Generate token » et colle la clé ici.</p>
+        <p>{site("https://github.com/settings/personal-access-tokens/new?name=Mises+a+jour+Mac&expires_in=366&contents=read", "Créer la clé sur GitHub")}</p>
+        <p className="hint">« Repository access » : choisis « Only select repositories », puis ayoub_media. « Permissions » : « Contents » en « Read-only ». Clique sur « Generate token » et colle la clé ici.</p>
         <div className="fields">{key("updateKey", "Clé GitHub", "github_pat_…")}</div>
         <div className="row">
           {update?.step === "prete" ? <button className="primary" onClick={() => void run(api.updateNow())}>Redémarrer et installer</button>

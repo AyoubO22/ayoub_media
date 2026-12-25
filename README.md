@@ -23,7 +23,7 @@ Sur GitHub, onglet **Actions**, ouvre la dernière exécution « App Mac » réu
 
 L'app n'est pas signée par un compte développeur Apple payant : au premier lancement, macOS la bloque. Va dans Réglages Système → Confidentialité et sécurité, puis « Ouvrir quand même ».
 
-Ensuite, l'app se met à jour toute seule : dans Réglages → Mises à jour, colle une clé GitHub limitée à ce dépôt, avec le seul droit « Actions : Read-only ». Elle prend la dernière fabrication dont tous les essais ont réussi, vérifie son empreinte et l'installe quand tu la quittes.
+Ensuite, l'app se met à jour toute seule : dans Réglages → Mises à jour, colle une clé GitHub limitée à ce dépôt, avec le seul droit « Contents : Read-only ». Chaque envoi sur `main` dont tous les essais réussissent publie une release ; l'app prend la dernière, vérifie son empreinte et l'installe quand tu la quittes.
 
 Ou depuis le code, avec Node 22.18 ou plus récent :
 
