@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, List, Maximize, Minus, Plus } from "lucide-react";
+import { ArrowLeft, Box, ChevronDown, ChevronUp, List, Maximize, Minus, Plus } from "lucide-react";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -10,7 +10,7 @@ import { closeOr, toggleFull, useKeys, usePosition, useStored, type ReaderProps 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 interface Entry { title: string; dest: unknown; items: Entry[] }
 
-export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) {
+export default function PdfReader({ item, file, onClose, onNext, on3d }: ReaderProps) {
   const { toast } = useStore();
   const box = useRef<HTMLDivElement>(null);
   const v = useRef<{ viewer: any; bus: any; link: any } | null>(null);
@@ -86,7 +86,7 @@ export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) 
       <header className="r-top solid">
         <button className="icon" onClick={onClose} aria-label="Fermer le lecteur"><ArrowLeft size={20} /></button>
         {toc.length > 0 && <button className="icon" aria-pressed={showToc} aria-label="Sommaire" title="Sommaire" onClick={() => setShowToc(!showToc)}><List size={18} /></button>}
-        <b>{item.title}</b><span className="grow" />
+        <b>{item.title}</b><span className="grow" />{item.kind !== "manga" && <button className="icon" aria-label="Livre en 3D" title="Livre en 3D" onClick={on3d}><Box size={18} /></button>}
         <label className="pg"><input type="number" aria-label="Page" value={page} min={1} max={count} onChange={(e) => { const n = Number(e.target.value); if (n) go(n); }} /> / {count}</label>
         <button className="icon" aria-label="Réduire" onClick={() => zoom(1 / 1.15)}><Minus size={16} /></button><small>{Math.round(scale * 100)} %</small><button className="icon" aria-label="Agrandir" onClick={() => zoom(1.15)}><Plus size={16} /></button>
         <select aria-label="Pages affichées" value={spread} onChange={(e) => { setSpread(e.target.value); if (v.current) { v.current.viewer.spreadMode = e.target.value === "double" ? 2 : 0; v.current.viewer.currentScaleValue = e.target.value === "double" ? "page-fit" : "auto"; } e.target.blur(); }}><option value="simple">Une page</option><option value="double">Double page</option></select>

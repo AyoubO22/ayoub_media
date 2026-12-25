@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api } from "./api.ts";
@@ -11,6 +11,8 @@ import { Panel } from "./views/Panel.tsx";
 import { AddDialog } from "./views/Add.tsx";
 import { VideoPlayer } from "./readers/Video.tsx";
 import { AudioPlayer } from "./readers/Audio.tsx";
+import { FolioReader, has3d } from "./readers/Folio.tsx";
+import { positionSaved, useStored } from "./readers/common.tsx";
 import { MangaReader } from "./readers/Manga.tsx";
 const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
 const EpubReader = lazy(() => import("./readers/Epub.tsx"));
@@ -40,18 +42,23 @@ function Side() {
 
 function Reader() {
   const { playing, byId, play, run } = useStore();
+  const [style, setStyle] = useStored("livre-lecture", "3d");
+  // d'un lecteur à l'autre : le premier se ferme et note la page, le second s'ouvre à cette page
+  const [change, setChange] = useState("");
+  useEffect(() => { if (change) void positionSaved().then(() => { setStyle(change); setChange(""); }); }, [change]);
   const item = playing && byId.get(playing.item);
   const file = item?.files.find((f) => f.id === playing!.file);
   if (!item || !file) return null;
   const type = readerFor(file.path);
   const i = item.files.indexOf(file);
   const next = item.files[i + 1];
-  const props = { item, file, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
+  const book = (type === "pdf" && item.kind !== "manga") || type === "epub";
+  const props = { item, file, on3d: () => setChange("3d"), onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
   if (type === "external") return <External onOpen={() => { play(null); void run(api.openExternal(item.id, file.id)); }} />;
   return (
     <div className="reader" key={file.id}>
       <Suspense fallback={null}>
-        {type === "video" ? <VideoPlayer {...props} /> : type === "comic" || (type === "pdf" && item.kind === "manga") ? <MangaReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
+        {book && change ? null : type === "video" ? <VideoPlayer {...props} /> : type === "comic" || (type === "pdf" && item.kind === "manga") ? <MangaReader {...props} /> : book && style === "3d" && has3d() ? <FolioReader {...props} onClassic={() => setChange("classique")} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
       </Suspense>
     </div>
   );

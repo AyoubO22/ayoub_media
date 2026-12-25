@@ -12,6 +12,7 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, steamLibrary, type Entry } from "./importers.ts";
+import { epubPdf } from "./epubpdf.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
 import { Releases } from "./releases.ts";
@@ -31,7 +32,7 @@ try {
 } catch { /* ffmpeg du système */ }
 
 app.commandLine.appendSwitch("disable-component-update"); // aucune connexion que l'app n'a pas demandée
-protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, { scheme: "epub", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 // ---------- réglages ----------
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
@@ -125,7 +126,9 @@ async function coverFromFile(id: string) {
   if (item.cover || !f || !existsSync(f.path)) return;
   try {
     const kind = readerFor(f.path);
-    const data = kind === "comic" ? await (await comic(f.path, cacheDir())).read(0) : kind === "epub" ? (await epubInfo(f.path)).cover : kind === "video" || kind === "audio" ? await ff.thumbnail(f.path) : null;
+    const data = kind === "comic" ? await (await comic(f.path, cacheDir())).read(0) : kind === "epub" ? (await epubInfo(f.path)).cover : kind === "video" || kind === "audio" ? await ff.thumbnail(f.path)
+      // macOS sait dessiner la première page d'un PDF
+      : kind === "pdf" && process.platform === "darwin" ? (await nativeImage.createThumbnailFromPath(f.path, { width: 600, height: 900 })).toJPEG(88) : null;
     if (data?.length) await lib.setCover(id, data);
   } catch (e) { console.error("[pochette]", (e as Error).message); }
 }
@@ -361,6 +364,11 @@ const api = {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Sous-titres", extensions: ["srt", "ass", "ssa", "vtt"] }] });
     return p ? { id: `f${p}`, title: path.basename(p) } : null;
   },
+  /** Prépare un livre pour le lecteur en 3D ; un EPUB est mis en pages, l'avancement arrive par « pages ». */
+  async bookPages(id: string, fileId: string) {
+    const file = await filePath(id, fileId);
+    if (readerFor(file) === "epub") await epubPdf(file, cacheDir(), (part) => send("pages", { file: fileId, part }));
+  },
   async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
   /** Durée et chapitres de toutes les parties audio d'une fiche. */
   async audioParts(id: string, fileId: string): Promise<AudioPart[]> {
@@ -431,6 +439,11 @@ async function handle(req: Request): Promise<Response> {
           if (!img.isEmpty()) return new Response(new Uint8Array(img.resize({ width: Math.min(w, 600), quality: "good" }).toJPEG(78)), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600" } });
         }
         return new Response(new Uint8Array(await c.read(i)), { headers: { "Content-Type": MIME[extOf(c.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
+      }
+      // un livre en pages : le PDF lui-même, ou l'EPUB mis en pages
+      case "pages": {
+        const file = await filePath(parts[1], parts[2]);
+        return await sendFile(readerFor(file) === "epub" ? await epubPdf(file, cacheDir(), () => {}) : file, req, { "Content-Type": "application/pdf" });
       }
       case "stream": {
         const file = await filePath(parts[1], parts[2]);

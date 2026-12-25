@@ -112,6 +112,30 @@ async function readOpf(zip: Zip) {
   return { opf, text, items: [...text.matchAll(/<(?:\w+:)?item\s[^>]*>/gi)].map((m) => m[0]) };
 }
 
+/** Les chapitres dans l'ordre de lecture, avec les titres du sommaire qui y mènent. */
+export async function epubChapters(zip: Zip): Promise<{ title: string; creator: string; chapters: { path: string; titles: { title: string; depth: number }[] }[] }> {
+  const { opf, text, items } = await readOpf(zip);
+  const byId = new Map(items.map((i) => [attr(i, "id"), i]));
+  const spine = [...text.matchAll(/<(?:\w+:)?itemref\s[^>]*>/gi)].filter((m) => attr(m[0], "linear") !== "no").map((m) => byId.get(attr(m[0], "idref"))).filter((i) => i !== undefined).map((i) => beside(opf, attr(i, "href")));
+  const toc: { path: string; title: string; depth: number }[] = [];
+  const nav = items.find((i) => /\bnav\b/.test(attr(i, "properties"))), ncx = items.find((i) => /x-dtbncx/.test(attr(i, "media-type")));
+  const from = nav ?? ncx;
+  if (from) {
+    const at = beside(opf, attr(from, "href"));
+    let body = (await zip.read(at).catch(() => Buffer.alloc(0))).toString();
+    if (nav) body = body.match(/<nav\b[^>]*type\s*=\s*["'][^"']*\btoc\b[\s\S]*?<\/nav>/i)?.[0] ?? "";
+    let depth = -1, label = "";
+    for (const [tag, close] of body.matchAll(nav ? /<(\/?)ol\b[^>]*>|<a\s[\s\S]*?<\/a>/gi : /<(\/?)(?:\w+:)?navPoint\b[^>]*>|<(?:\w+:)?text\b[^>]*>[\s\S]*?<\/(?:\w+:)?text>|<(?:\w+:)?content\s[^>]*>/gi)) {
+      if (/^<\/?(?:\w+:)?(ol|navPoint)\b/i.test(tag)) depth += close ? -1 : 1;
+      else if (nav) toc.push({ path: beside(at, attr(tag.slice(0, tag.indexOf(">") + 1), "href").split("#")[0]), title: xml(tag).replace(/\s+/g, " "), depth: Math.max(0, depth) });
+      else if (/^<(?:\w+:)?text/i.test(tag)) label = xml(tag).replace(/\s+/g, " ");
+      else if (depth >= 0) toc.push({ path: beside(at, attr(tag, "src").split("#")[0]), title: label, depth });
+    }
+  }
+  const tag = (n: string) => xml(text.match(new RegExp(`<dc:${n}[^>]*>([\\s\\S]*?)</dc:${n}>`, "i"))?.[1]);
+  return { title: tag("title"), creator: tag("creator"), chapters: spine.filter((p) => zip.names.includes(p)).map((p) => ({ path: p, titles: toc.filter((t) => t.path === p && t.title).map(({ title, depth }) => ({ title, depth })) })) };
+}
+
 /** « 1:02:03.5 », « 12.5s », « 500ms », « 2min » */
 export function clock(v: string): number {
   const m = v.trim().match(/^([\d.]+)(h|min|s|ms)?$/);

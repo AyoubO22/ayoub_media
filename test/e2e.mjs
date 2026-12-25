@@ -17,7 +17,7 @@ await mkdir(path.join(tmp, "data"));
 await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark" }));
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox"] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -26,22 +26,23 @@ const launch = async () => {
   return { app, page };
 };
 let { app, page } = await launch();
-const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${n}.png`) }); };
+const shot = async (n) => { if (shots) await page.screenshot({ path: path.join(shots, `${n}.png`) }).catch((e) => console.log("  capture manquée :", n, e.message.split("\n")[0])); };
 const pick = (p) => app.evaluate(({ dialog }, r) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [r].flat() }); }, p);
+const classic = () => page.evaluate(() => localStorage.setItem("livre-lecture", JSON.stringify("classique")));
 const nav = (n) => page.locator(".side").getByRole("button", { name: n }).click();
 const until = async (what, f, ms = 15_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await new Promise((r) => setTimeout(r, 100)); } throw new Error(`${what} : ${JSON.stringify(last)}`); };
 const items = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.items));
 const item = async (t) => (await items()).find((i) => i.title === t);
 const vid = () => page.evaluate(() => { const v = document.querySelector("video"); return { t: v.currentTime, w: v.videoWidth, paused: v.paused, hidden: v.style.visibility === "hidden", src: v.src, err: v.error?.message, audio: v.webkitAudioDecodedByteCount }; });
-// quatre parts indépendants, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs et PART=reste
+// cinq parts indépendants, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs, PART=folio et PART=reste
 const VIDEO = /^(mp4|mkv|série|anime|musique|audiolivre)/;
 const only = process.env.PART;
-const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : /^(manga|dossier|pdf|epub|folio)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
+const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : name.startsWith("lire en écoutant") ? "voix" : name.startsWith("folio") ? "folio" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card", { hasText: title }).click(); };
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
 try {
-  await step("* accueil vide", async () => { await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
+  await step("* accueil vide", async () => { if (only !== "folio") await classic(); await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
   await step("* analyse du disque", async () => {
     await nav("Disques");
     await pick(disk);
@@ -230,8 +231,47 @@ try {
     await pill("1 / 6");
     await closeReader();
   });
+  const folio = () => page.frames().find((f) => f.url().includes("/folio/"));
+  const at3d = (f) => folio()?.evaluate(f);
+  const open3d = async () => { await until("Folio", () => at3d(() => Boolean(window.folio?.reader))); if (process.platform === "linux") await at3d(() => { window.folio.timeScale = 6; window.folio.renderer.setPixelRatio(0.6); }); return until("livre ouvert en 3D", () => at3d(() => window.folio?.reader.isOpen && window.folio.reader.phase === "reading"), 60_000); };
+  if (only === "folio" && process.platform === "linux") await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 620)); // rendu logiciel : fenêtre plus petite
+  await step("folio : pdf en 3D, page tournée, reprise, fermeture, retour au classique", async () => {
+    await page.evaluate(() => localStorage.removeItem("livre-lecture")); await openSheet("Livres", "Le Phare");
+    await row("PDF").click();
+    await open3d(); await page.waitForTimeout(800); await shot("07-folio");
+    assert.equal(await at3d(() => window.folio.metas.length), 1);
+    assert.equal(await folio().locator("#rb-close").getAttribute("aria-label"), "Fermer le livre");
+    await at3d(() => window.folio.reader.goToPage(7));
+    await until("page enregistrée", async () => (await item("Le Phare")).files.some((f) => f.position?.total === 12 && f.position.value >= 6 && f.position.value <= 7), 20_000);
+    await page.waitForTimeout(700); await shot("07-folio-page");
+    await folio().locator("#rb-close").click({ force: true });
+    await page.locator(".reader").waitFor({ state: "detached", timeout: 20_000 });
+    await row("PDF").click(); await open3d();
+    await until("reprise à la page 7", () => at3d(() => { const r = window.folio.reader, l = 2 * r.s + r.d.from - 1; return Math.abs(l - 6.5) <= 1; }), 20_000);
+    // le fichier de l'utilisateur n'est pas recopié dans l'app
+    assert.equal(await at3d(() => new Promise((ok) => { const q = indexedDB.open("folio-library"); q.onsuccess = () => { const c = q.result.transaction("files").objectStore("files").count(); c.onsuccess = () => ok(c.result); }; })), 0);
+    await folio().locator("#classique").click({ force: true });
+    await until("classique à la même page", async () => ["6", "7"].includes(await page.locator(".pg input").inputValue()));
+    await page.getByRole("button", { name: "Livre en 3D" }).click(); await open3d();
+    await folio().locator("#rb-close").click({ force: true }); await page.locator(".reader").waitFor({ state: "detached", timeout: 20_000 });
+  });
+  await step("folio : epub mis en pages, sommaire, sans script", async () => {
+    await page.evaluate(() => localStorage.removeItem("livre-lecture")); await openSheet("Livres", "La Lande");
+    await page.locator(".hero .primary").click();
+    await open3d();
+    const b = await at3d(() => ({ pages: window.folio.metas[0].pages, author: window.folio.metas[0].author, toc: window.folio.metas[0].outline.map((o) => [o.title, o.page]) }));
+    console.log("    ", JSON.stringify(b));
+    assert.ok(b.pages >= 6 && b.pages < 40); assert.deepEqual(b.toc.map((t) => t[0]), ["Chapitre 1", "Chapitre 2", "Chapitre 3"]);
+    await at3d(() => window.folio.reader.goToPage(window.folio.metas[0].outline[1].page + 1));
+    await page.waitForTimeout(2500); await shot("08-folio-epub");
+    const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.loc?.startsWith("folio:") && x.files[0].position.value > 20 && x; });
+    await folio().locator("#classique").click({ force: true });
+    await until("classique, même endroit", async () => Math.abs(parseInt(await page.locator(".pct").innerText()) - i.files[0].position.value) < 14);
+    await closeReader();
+    await page.evaluate(() => window.bridge.call("init", []));
+  });
   await step("pdf : pages, recherche, reprise, pochette", async () => {
-    await openSheet("Livres", "Le Phare");
+    await classic(); await openSheet("Livres", "Le Phare");
     await row("PDF").click();
     await page.getByText("/ 12").waitFor();
     await page.locator(".textLayer").first().waitFor();
@@ -246,6 +286,7 @@ try {
     await closeReader();
   });
   await step("epub : sans script, tourner, thème, reprise", async () => {
+    await classic();
     await openSheet("Livres", "La Lande");
     await page.locator(".hero .primary").click();
     const frame = () => page.frameLocator(".epub-box iframe").first();

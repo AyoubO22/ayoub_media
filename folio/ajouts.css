@@ -1,0 +1,5 @@
+/* Folio dans Ayoub Media : un seul livre, pas d'étagère à gérer. */
+#now-btn, #sort-btn, #add-btn, #empty, #arrange-pop, #add-menu, [data-tab="help"], #titles { display: none !important; }
+#bar { padding-left: max(84px, env(safe-area-inset-left)) !important; }
+html.plein #bar { padding-left: 12px !important; }
+body[data-mode="shelf"] #find-btn { display: none; }
