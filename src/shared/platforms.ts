@@ -1,5 +1,5 @@
 /** Les plateformes proposées dans les réglages. */
-export const PLATFORMS = ["Crunchyroll", "ADN", "Netflix", "Prime Video", "Disney+", "Max", "Apple TV+", "Canal+", "YouTube"];
+export const PLATFORMS = ["Crunchyroll", "ADN", "Netflix", "Prime Video", "Disney+", "Apple TV+", "Canal+"];
 /** Le même service sous ses différents noms. */
 export function brand(site: string): string {
   const s = site.toLowerCase().replace(/\+/g, " plus").replace(/[^a-z0-9]+/g, " ").trim();

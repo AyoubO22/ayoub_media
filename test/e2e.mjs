@@ -708,7 +708,12 @@ try {
       const vrai = net.fetch.bind(net);
       net.fetch = async (u, i) => (String(i?.body ?? "").includes("externalLinks") ? new Response(JSON.stringify({ data: { Media: { externalLinks: [{ site: "Netflix", url: "https://example.com/serie", type: "STREAMING" }, { site: "Crunchyroll", url: "https://example.com/cr", type: "STREAMING" }], streamingEpisodes: [{ title: "Episode 8 - La nuit", site: "Crunchyroll", url: "https://example.com/8" }] } } })) : vrai(u, i));
     });
-    await nav("Réglages"); await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button", { name: "Crunchyroll" }).click(); await shot("16-plateformes");
+    await nav("Réglages"); await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button", { name: "Crunchyroll" }).click(); await page.waitForTimeout(350);
+    // un choix fait reste lisible, souris dessus ou non
+    const seen = () => page.getByRole("button", { name: "Crunchyroll" }).evaluate((e) => { const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), lum = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); return x.getImageData(0, 0, 1, 1).data[1]; }, s = getComputedStyle(e); return Math.abs(lum(s.color) - lum(s.backgroundColor)); });
+    assert.ok((await seen()) > 150, `survolé ${await seen()}`); await page.mouse.move(2, 2); await page.waitForTimeout(300); assert.ok((await seen()) > 150, `choisi ${await seen()}`);
+    assert.deepEqual(await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button").allInnerTexts(), ["Crunchyroll", "ADN", "Netflix", "Prime Video", "Disney+", "Apple TV+", "Canal+"]);
+    await shot("16-plateformes");
     await openSheet("Anime", "Yoru no Hi");
     await page.getByRole("button", { name: "Regarder en ligne" }).click();
     await until("plateformes", async () => (await page.locator(".places b").allInnerTexts()).join() === "Crunchyroll,Netflix");
