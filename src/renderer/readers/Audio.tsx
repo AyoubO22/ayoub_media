@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Gauge, ListMusic, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Timer, Volume2, X } from "lucide-react";
 import type { AudioPart, Item } from "../../shared/types.ts";
-import { api, coverUrl, fileUrl } from "../api.ts";
+import { api, fileUrl } from "../api.ts";
 import { player } from "../player.ts";
 import { useStore } from "../store.tsx";
 import { Cover, span } from "../ui.tsx";

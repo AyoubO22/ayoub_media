@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Pause, Play, Search } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import type { CatalogResult, Kind, Status } from "../../shared/types.ts";
 import { KINDS, kindInfo, norm, statusLabel } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
