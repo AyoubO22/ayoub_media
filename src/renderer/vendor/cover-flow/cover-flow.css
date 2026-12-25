@@ -1,0 +1,436 @@
+/*
+ * Cover Flow — styles.
+ *
+ * Theme tokens live on :root (dark) and [data-cf-theme="light"]. Override any
+ * --cf-* variable on .cf or an ancestor to restyle without touching this file.
+ *
+ * Size: --cf-card is the cover WIDTH. The default fills a full-height page; in
+ * a fixed-size container, set it yourself, e.g. `.cf { --cf-card: 220px }`.
+ * --cf-aspect (width / height) is set from the `aspectRatio` prop.
+ */
+:root {
+	--cf-ink: #f4f4f5;
+	--cf-ink-dim: #a1a1aa;
+	--cf-bg: #020203;
+	--cf-bg-top: #16161b;
+	--cf-track: #707078;
+	--cf-focus: #4d90fe;
+	--cf-glow: rgb(255 255 255 / 9%);
+	--cf-chip: rgb(255 255 255 / 6%);
+	--cf-chip-border: rgb(255 255 255 / 10%);
+	--cf-chip-hover: rgb(255 255 255 / 14%);
+	--cf-chip-on: rgb(255 255 255 / 20%);
+	--cf-chip-on-border: rgb(255 255 255 / 32%);
+	--cf-panel: rgb(255 255 255 / 4%);
+	--cf-disabled-ink: #929298;
+	--cf-disabled-fill: #141416;
+	--cf-tile: #18181b;
+	--cf-tile-from: #27272a;
+	--cf-tile-to: #131316;
+	--cf-gloss: rgb(255 255 255 / 18%);
+	--cf-shadow: rgb(0 0 0 / 55%);
+	--cf-mirror-top: rgb(0 0 0 / 38%);
+	--cf-mirror-mid: rgb(0 0 0 / 21%);
+	--cf-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+[data-cf-theme="dark"] {
+	color-scheme: dark;
+}
+
+[data-cf-theme="light"] {
+	color-scheme: light;
+	--cf-ink: #202124;
+	--cf-ink-dim: #555963;
+	--cf-bg: #ececea;
+	--cf-bg-top: #fdfdfc;
+	--cf-track: #777b82;
+	--cf-focus: #235db8;
+	--cf-glow: rgb(255 255 255 / 90%);
+	--cf-chip: rgb(0 0 0 / 4%);
+	--cf-chip-border: rgb(0 0 0 / 13%);
+	--cf-chip-hover: rgb(0 0 0 / 10%);
+	--cf-chip-on: rgb(0 0 0 / 13%);
+	--cf-chip-on-border: rgb(0 0 0 / 32%);
+	--cf-panel: rgb(0 0 0 / 3%);
+	--cf-disabled-ink: #74767a;
+	--cf-disabled-fill: #e9e9e7;
+	--cf-tile: #e5e5e2;
+	--cf-tile-from: #e2e2df;
+	--cf-tile-to: #f1f1ef;
+	--cf-gloss: rgb(255 255 255 / 36%);
+	--cf-shadow: rgb(0 0 0 / 20%);
+}
+
+.cf {
+	--cf-aspect: 1;
+	--cf-card: min(31vw, max(88px, calc((100dvh - 222px) / 1.38 * var(--cf-aspect))), 560px);
+	--cf-card-h: calc(var(--cf-card) / var(--cf-aspect));
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	min-width: 0;
+	color: var(--cf-ink);
+	background: transparent;
+	font-family: var(--cf-font);
+	-webkit-font-smoothing: antialiased;
+}
+
+/*
+ * The backdrop: a soft glow behind the front cover over a gentle vertical
+ * fade. Put .cf-backdrop on the page (or any container) so the gradient runs
+ * edge to edge with no band where the stage starts or ends. The stage itself
+ * is transparent unless you set --cf-stage-bg.
+ */
+.cf-backdrop {
+	background:
+		radial-gradient(90% 60% at 50% 42%, var(--cf-glow), transparent 70%),
+		linear-gradient(180deg, var(--cf-bg-top) 0%, var(--cf-bg) 100%);
+	background-color: var(--cf-bg);
+}
+
+.cf *,
+.cf *::before,
+.cf *::after {
+	box-sizing: border-box;
+}
+
+.cf-meta,
+.cf-bar,
+.cf-info {
+	flex-shrink: 0;
+}
+
+/* ---- Stage ---- */
+
+.cf-stage {
+	position: relative;
+	flex: 0 0 auto;
+	height: calc(var(--cf-card-h) * 1.44);
+	background: var(--cf-stage-bg, transparent);
+	cursor: grab;
+	outline: none;
+	overflow: hidden;
+	/* Horizontal gestures are ours; vertical ones scroll the page. */
+	touch-action: pan-y;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.cf-stage:active {
+	cursor: grabbing;
+}
+
+.cf-stage:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--cf-focus);
+}
+
+/* A full-bleed plane at z=0 would win hit-testing over the turned side covers
+   and swallow their clicks, so the track itself never takes pointer events. */
+.cf-track {
+	position: absolute;
+	inset: 0;
+	isolation: isolate;
+	pointer-events: none;
+}
+
+.cf-card {
+	position: absolute;
+	top: calc(var(--cf-card-h) * 0.07);
+	left: 50%;
+	width: var(--cf-card);
+	height: var(--cf-card-h);
+	margin-left: calc(var(--cf-card) / -2);
+	backface-visibility: hidden;
+	cursor: pointer;
+	pointer-events: auto;
+	transform-style: flat;
+	/* Hidden until the first layout pass positions it. */
+	visibility: hidden;
+	will-change: transform, opacity;
+}
+
+.cf-face {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	border-radius: 1px;
+	box-shadow:
+		0 1px 0 var(--cf-gloss) inset,
+		0 18px 40px var(--cf-shadow);
+	overflow: hidden;
+}
+
+.cf-art {
+	display: block;
+	width: 100%;
+	height: 100%;
+	background: var(--cf-tile);
+	object-fit: contain;
+}
+
+.cf-art-empty {
+	display: grid;
+	padding: 12px;
+	background: linear-gradient(140deg, var(--cf-tile-from), var(--cf-tile-to));
+	place-items: center;
+}
+
+.cf-art-empty span {
+	display: -webkit-box;
+	color: var(--cf-ink-dim);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.35;
+	text-align: center;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+
+.cf-reflection {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	width: 100%;
+	height: 48%;
+	mask-image: linear-gradient(to bottom, var(--cf-mirror-top), var(--cf-mirror-mid) 30%, transparent 73%);
+	-webkit-mask-image: linear-gradient(to bottom, var(--cf-mirror-top), var(--cf-mirror-mid) 30%, transparent 73%);
+	overflow: hidden;
+	pointer-events: none;
+}
+
+/* Full-height artwork, flipped, clipped by the shorter container. */
+.cf-reflection .cf-art {
+	height: var(--cf-card-h);
+	transform: scaleY(-1);
+}
+
+/* ---- Caption ---- */
+
+.cf-meta {
+	position: relative;
+	margin-top: calc(var(--cf-card-h) * -0.26);
+	padding: 0 24px;
+	text-align: center;
+	text-shadow: 0 1px 4px var(--cf-bg);
+	pointer-events: none;
+}
+
+.cf[data-reflection="off"] .cf-meta {
+	margin-top: 0;
+}
+
+.cf[data-reflection="off"] .cf-stage {
+	height: calc(var(--cf-card-h) * 1.18);
+}
+
+.cf-title {
+	font-size: 20px;
+	font-weight: 650;
+	letter-spacing: -0.025em;
+	line-height: 1.3;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cf-subtitle {
+	margin-top: 4px;
+	font-size: 14px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---- Details panel ---- */
+
+.cf-info {
+	display: grid;
+	width: min(680px, calc(100% - 40px));
+	margin: 0 auto 20px;
+	padding: 12px 14px;
+	gap: 8px 16px;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+	border: 1px solid var(--cf-chip-border);
+	border-radius: 8px;
+	background: var(--cf-panel);
+}
+
+.cf-detail dt {
+	color: var(--cf-ink-dim);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.cf-detail dd {
+	margin: 2px 0 0;
+	font-size: 12px;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.cf-detail a {
+	color: inherit;
+}
+
+/* ---- Transport bar ---- */
+
+.cf-bar {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: min(412px, calc(100% - 32px));
+	margin: 20px auto 24px;
+	padding: 4px;
+	border: 1px solid var(--cf-chip-border);
+	border-radius: 32px;
+	background: var(--cf-chip);
+}
+
+/* Round icon button; also usable for your own toolbar controls. */
+.cf-btn {
+	position: relative;
+	display: grid;
+	flex: 0 0 auto;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border: none;
+	border-radius: 50%;
+	color: var(--cf-ink);
+	background: transparent;
+	cursor: pointer;
+	font: inherit;
+	font-size: 11px;
+	line-height: 1;
+	place-items: center;
+}
+
+.cf-btn:hover:not(:disabled) {
+	background: var(--cf-chip-hover);
+}
+
+.cf-btn:disabled {
+	color: var(--cf-disabled-ink);
+	background: var(--cf-disabled-fill);
+	cursor: default;
+}
+
+.cf-btn-on {
+	background: var(--cf-chip-on);
+}
+
+/* An icon button wrapping an invisible native <select>: keyboard and screen
+   reader behavior come for free. See the demo's sort control. */
+.cf-select select {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.cf-select:focus-within {
+	outline: 2px solid var(--cf-ink);
+	outline-offset: 2px;
+}
+
+.cf-scrubber {
+	position: relative;
+	flex: 1 1 auto;
+	height: 36px;
+	margin-inline: 4px;
+	cursor: pointer;
+	touch-action: none;
+}
+
+.cf-scrubber-track {
+	position: absolute;
+	top: 50%;
+	left: 0;
+	width: 100%;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--cf-track);
+	transform: translateY(-50%);
+}
+
+.cf-scrubber-thumb {
+	position: absolute;
+	top: 50%;
+	left: 0;
+	width: 100%;
+	pointer-events: none;
+}
+
+.cf-scrubber-thumb::before {
+	content: "";
+	position: absolute;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: var(--cf-ink);
+	transform: translate(-50%, -50%);
+}
+
+.cf-live {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	clip-path: inset(50%);
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.cf :is(button, input, .cf-scrubber):focus-visible {
+	outline: 2px solid var(--cf-ink);
+	outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cf-card {
+		will-change: auto;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.cf-btn {
+		transition: background-color 150ms ease, transform 130ms ease;
+	}
+	.cf-btn:active:not(:disabled) {
+		transform: scale(0.94);
+	}
+}
+
+@media (forced-colors: active) {
+	.cf-stage:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: -3px;
+	}
+	.cf-scrubber-track,
+	.cf-scrubber-thumb::before {
+		background: ButtonText;
+	}
+}
+
+@media (max-width: 380px) {
+	.cf-bar { gap: 4px; }
+	.cf-title { font-size: 18px; }
+}
+
+@media (max-width: 350px) {
+	.cf-bar { width: calc(100% - 16px); gap: 2px; }
+	.cf-bar .cf-btn { width: 32px; }
+}
+
+@media (max-height: 470px) {
+	.cf { --cf-card: min(31vw, max(78px, calc((100dvh - 170px) / 1.38 * var(--cf-aspect)))); }
+	.cf-bar { margin: 8px auto; }
+	.cf-title { font-size: 16px; }
+	.cf-subtitle { margin-top: 0; font-size: 12px; }
+}

@@ -1,0 +1,5 @@
+export { CoverFlow } from "./CoverFlow"
+export type { CoverFlowProps } from "./CoverFlow"
+export type { CoverFlowItem } from "./types"
+export { colorCover, paletteColor } from "./placeholder"
+export * as motion from "./motion"
