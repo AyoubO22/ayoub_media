@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ExternalLink, Trophy } from "lucide-react";
 import type { Kind, Settings, UpdateState } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
+import { COUNTRIES } from "../../shared/platforms.ts";
+import { Platforms } from "./Online.tsx";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Field, Head } from "../ui.tsx";
@@ -34,8 +36,15 @@ export function Prefs() {
         </div>
       </section>
       <section>
+        <h2>Regarder en ligne</h2>
+        <p>Tes plateformes passent en premier quand tu cliques sur « Regarder en ligne ».</p>
+        <Platforms />
+        <div className="fields"><label className="field"><span>Pays</span><select value={settings.country} onChange={(e) => void save({ country: e.target.value })}><option value="">Celui du Mac</option>{COUNTRIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
+      </section>
+      <section>
         <h2>Importer mon historique</h2>
-        <p>Goodreads (.csv), Letterboxd (.zip), MyAnimeList (.xml.gz) ou n'importe quel tableau .csv avec une colonne « titre ». Ce qui est déjà dans ta bibliothèque n'est pas touché.</p>
+        <p>MyAnimeList (.xml ou .xml.gz), Goodreads (.csv), Letterboxd (.zip) ou n'importe quel tableau .csv avec une colonne « titre ». Ce qui est déjà dans ta bibliothèque n'est pas touché. Tu peux aussi lâcher le fichier dans la fenêtre.</p>
+        <p>{site("https://myanimelist.net/panel.php?go=export", "Exporter ma liste MyAnimeList")}</p>
         <div className="row">
           <button className="primary" disabled={busy} onClick={() => importing(api.importFile(kind))}>Choisir un fichier</button>
           <label className="inline">Un .csv sans colonne « type » contient des <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>{KINDS.map((k) => <option key={k.id} value={k.id}>{k.plural.toLowerCase()}</option>)}</select></label>
@@ -139,6 +148,7 @@ function Credits() {
       <p>TVmaze : les horaires de diffusion des épisodes sont fournis par l'API TVmaze. {to("https://www.tvmaze.com", "tvmaze.com")}</p>
       <p lang="en">TheTVDB: Metadata provided by TheTVDB. Please consider adding missing information or subscribing. {to("https://thetvdb.com", "thetvdb.com")}</p>
       <p lang="en">TMDB: This product uses the TMDB API but is not endorsed or certified by TMDB. {to("https://www.themoviedb.org", "themoviedb.org")}</p>
+      <p>Les plateformes par pays viennent de JustWatch, via TMDB. {to("https://www.justwatch.com", "justwatch.com")}</p>
       <p>Aussi : AniList, Open Library, Steam, IGDB et Wikipédia.</p>
     </section>
   );

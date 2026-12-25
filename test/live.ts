@@ -3,7 +3,8 @@ import { STEAM_SIGN_IN } from "../src/main/importers.ts";
 import os from "node:os";
 import path from "node:path";
 import { download, findUpdate } from "../src/main/update.ts";
-import { bestMatch, details, search, anilistTrailer } from "../src/main/catalogs.ts";
+import { justwatch } from "../src/main/watch.ts";
+import { bestMatch, details, search, anilistStreams, anilistTrailer, fromMal } from "../src/main/catalogs.ts";
 import { getImage } from "../src/main/http.ts";
 import { imageExt } from "../src/main/library.ts";
 import { anilistSchedules, tvmazeSchedule } from "../src/main/releases.ts";
@@ -47,6 +48,17 @@ if (process.env.GH_CLE) try {
 const clip = await anilistTrailer("16498").catch((e) => { console.log((e as Error).message); return undefined; });
 if (!clip) process.exitCode = 1;
 console.log(`${clip ? "ok" : "KO"}  bande-annonce : ${clip}`);
+
+// les plateformes officielles d'un anime, et la recherche JustWatch
+const on = await anilistStreams("154587", "id").catch((e) => { console.log((e as Error).message); return { links: [], episodes: [] }; });
+if (!on.links.length) process.exitCode = 1;
+console.log(`${on.links.length ? "ok" : "KO"}  en ligne : ${on.links.map((l) => l.site).join(", ")} | ${on.episodes.length} épisodes, ${on.episodes[0]?.title}`);
+for (const c of ["FR", "BE", "CH", "US"]) console.log(`ok  justwatch ${c} : ${await fetch(justwatch("Frieren", c)).then((r) => r.status, (e) => e.message)}`);
+
+// deux saisons d'un même anime, par leur numéro MyAnimeList
+const two = await fromMal(["40748", "51009"], "ANIME").catch((e) => { console.log((e as Error).message); return new Map(); });
+if (two.size !== 2) process.exitCode = 1;
+console.log(`${two.size === 2 ? "ok" : "KO"}  myanimelist : ${[...two.values()].map((r) => `${r.title} (${r.total})`).join(", ")}`);
 
 // la page de connexion doit accepter notre adresse de retour
 const steam = await fetch(STEAM_SIGN_IN).catch((e) => ({ status: (e as Error).message, text: async () => "" }));

@@ -7,7 +7,7 @@ import { openZip } from "./archive.ts";
 import { steamCover } from "./catalogs.ts";
 import { getJson } from "./http.ts";
 
-export type Entry = Partial<Item> & { title: string; kind: Kind; image?: string };
+export type Entry = Partial<Item> & { title: string; kind: Kind; image?: string; /** vient de MyAnimeList */ my?: boolean };
 
 export function parseCsv(text: string): string[][] {
   text = text.replace(/^\uFEFF/, "");
@@ -93,9 +93,11 @@ function myAnimeList(xml: string): Entry[] {
   return [...xml.matchAll(/<(anime|manga)>([\s\S]*?)<\/\1>/g)].map(([, kind, body]) => {
     const g = (t: string) => body.match(new RegExp(`<${t}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${t}>`))?.[1].trim();
     const anime = kind === "anime";
-    const s = g("my_status") ?? "";
+    const s = g("my_status") ?? "", id = g(anime ? "series_animedb_id" : "manga_mangadb_id") ?? "";
     return {
-      kind: anime ? "anime" : "manga", title: (g("series_title") ?? g("manga_title") ?? "") as string, rating: num(g("my_score")), status: toStatus(s),
+      my: true, kind: anime ? "anime" : "manga", title: (g("series_title") ?? g("manga_title") ?? "") as string, rating: num(g("my_score")), status: toStatus(s),
+      source: /^[1-9]\d*$/.test(id) ? { catalog: "myanimelist", id, url: `https://myanimelist.net/${kind}/${id}` } : undefined,
+      times: num(g(anime ? "my_times_watched" : "my_times_read")), tags: (g("my_tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean),
       startedAt: isoDate(g("my_start_date")), finishedAt: isoDate(g("my_finish_date")), review: text(g("my_comments")),
       progress: num(g(anime ? "my_watched_episodes" : "my_read_volumes")), total: num(g(anime ? "series_episodes" : "manga_volumes")),
     } as Entry;

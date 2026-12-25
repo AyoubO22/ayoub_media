@@ -9,8 +9,9 @@ import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Ro
 import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
-import { bestMatch, details, search } from "./catalogs.ts";
+import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
+import { whereToWatch } from "./watch.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
@@ -46,7 +47,7 @@ let settings: Settings;
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", updateKey: "",
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre", platforms: [], country: "", updateKey: "",
   };
   let saved = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -165,7 +166,11 @@ async function enrich(jobs: typeof queue) {
     send("enrich", { done: total - queue.length - 1, total, title: item.title });
     try {
       if (job.image) await tryCover(item.id, job.image);
-      if (item.source && !item.cover) {
+      if (item.source?.catalog === "myanimelist" && !item.cover) {
+        const r = (await fromMal([item.source.id], item.kind === "manga" ? "MANGA" : "ANIME")).get(item.source.id);
+        if (r) { await lib.update(item.id, { ...fromCatalog(r), title: r.title, total: item.total ?? r.total }); await tryCover(item.id, r.image); }
+        await new Promise((r) => setTimeout(r, 2100));
+      } else if (item.source && !item.cover) {
         // fiche déjà identifiée, mais sa pochette n'était pas arrivée
         const same = (await search(item.kind, item.title, settings)).find((r) => r.catalog === item.source!.catalog && r.id === item.source!.id);
         if (same) await tryCover(item.id, same.image, ...(same.images ?? []));
@@ -203,7 +208,24 @@ async function pick(options: Electron.OpenDialogOptions) {
   return r.canceled ? [] : r.filePaths;
 }
 
-async function importEntries(entries: Entry[]) {
+async function readExport(p: string, fallback: Kind) {
+  const { source, entries } = await readImport(path.basename(p), await readFile(p), fallback);
+  return { source, ...(await importEntries(entries)) };
+}
+/** Remplace les fiches MyAnimeList par les vraies fiches du catalogue ; sans réseau, elles restent comme dans le fichier. */
+async function exact(entries: Entry[]): Promise<Entry[]> {
+  const found = new Map<string, CatalogResult>();
+  for (const kind of ["anime", "manga"] as const) {
+    const ids = entries.filter((e) => e.kind === kind && e.source?.catalog === "myanimelist").map((e) => e.source!.id);
+    if (ids.length) try { for (const [id, r] of await fromMal(ids, kind === "anime" ? "ANIME" : "MANGA")) found.set(`${kind}${id}`, r); } catch (e) { console.error("[import]", (e as Error).message); }
+  }
+  return entries.map((e) => {
+    const r = e.source?.catalog === "myanimelist" && found.get(e.kind + e.source.id);
+    return r ? { ...e, ...fromCatalog(r), title: r.title, total: e.total ?? r.total, image: r.image } : e;
+  });
+}
+async function importEntries(list: Entry[]) {
+  const entries = await exact(list);
   const have = new Map<string, Item[]>();
   for (const i of lib.items.values()) for (const t of new Set([i.title, i.originalTitle ?? i.title])) {
     const k = `${i.kind}|${norm(t)}`;
@@ -211,12 +233,15 @@ async function importEntries(entries: Entry[]) {
   }
   let added = 0, updated = 0, skipped = 0;
   const jobs: typeof queue = [];
-  for (const { image, ...e } of entries) {
+  for (const { image, my, ...e } of entries) {
     const key = `${e.kind}|${norm(e.title)}`;
-    const twin = (have.get(key) ?? []).find((i) => (e.steamId && i.steamId === e.steamId) || !e.year || !i.year || Math.abs(+e.year - +i.year) <= 1);
+    const same = e.source && [...lib.items.values()].find((i) => i.kind === e.kind && i.source?.catalog === e.source!.catalog && i.source.id === e.source!.id);
+    const twin = same || (have.get(key) ?? []).find((i) => (e.steamId && i.steamId === e.steamId) || !e.year || !i.year || Math.abs(+e.year - +i.year) <= 1);
     if (twin) {
       // relancer un import Steam met à jour le temps de jeu, sans toucher au reste
-      if (e.steamId && (e.progress ?? 0) > (twin.progress ?? 0)) { await lib.update(twin.id, { progress: e.progress, steamId: e.steamId }); updated++; } else skipped++;
+      if (e.steamId && (e.progress ?? 0) > (twin.progress ?? 0)) { await lib.update(twin.id, { progress: e.progress, steamId: e.steamId }); updated++; }
+      // MyAnimeList est en avance sur l'app : on rattrape, sans jamais reculer
+      else if (my && (e.progress ?? 0) > (twin.progress ?? 0) && twin.status !== "termine") { await lib.update(twin.id, { progress: e.progress, status: e.status, rating: twin.rating ?? e.rating }); updated++; } else skipped++;
       continue;
     }
     const item = await lib.create(e);
@@ -297,6 +322,8 @@ const api = {
 
   /** Fichiers lâchés depuis le Finder. Rend le nombre de fichiers rattachés ou d'œuvres ajoutées. */
   async dropFiles(paths: string[], id: string | null, kind: Kind | null) {
+    // un export (MyAnimeList, Goodreads…) lâché dans la fenêtre
+    if (!id && paths.length === 1 && /\.(xml|csv|gz)$/i.test(paths[0])) return readExport(paths[0], kind ?? "jeu");
     const all: string[] = [];
     for (const p of paths) {
       if (!(await stat(p)).isDirectory()) { all.push(p); continue; }
@@ -387,6 +414,7 @@ const api = {
   },
   async reveal(id: string, fileId: string) { shell.showItemInFolder(await filePath(id, fileId)); },
   async openTrailer(id: string) { await shell.openExternal(await trailerOf(lib.get(id), settings)); },
+  whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
 
@@ -434,9 +462,7 @@ const api = {
 
   async importFile(fallback: Kind) {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Exports", extensions: ["csv", "zip", "xml", "gz"] }] });
-    if (!p) return null;
-    const { source, entries } = await readImport(path.basename(p), await readFile(p), fallback);
-    return { source, ...(await importEntries(entries)) };
+    return p ? readExport(p, fallback) : null;
   },
   /** Trouve le SteamID en passant par la page de connexion de Steam. */
   async steamConnect() {

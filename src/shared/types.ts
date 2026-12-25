@@ -97,9 +97,15 @@ export interface Settings {
   steamUser: string;
   audioLang: string;
   subLang: string;
+  /** plateformes en ligne auxquelles j'ai accès */
+  platforms: string[];
+  /** pays des catalogues en ligne ; vide : celui du Mac */
+  country: string;
   /** clé GitHub en lecture seule, pour les mises à jour */
   updateKey: string;
 }
+export interface Place { site: string; url: string; free?: boolean; paid?: boolean; /** le lien mène droit à cet épisode */ episode?: number }
+export interface Online { places: Place[]; all: string; country: string; failed: boolean }
 export interface Trophies { earned: number; total: number; platinum?: boolean; story?: boolean }
 export interface PsnState {
   connected: boolean; busy: boolean; error?: string; name?: string; level?: number; games?: number; last?: string;

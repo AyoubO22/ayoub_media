@@ -78,6 +78,18 @@ try {
     await until("lecture", async () => { const v = await vid(); return v.t > 1 && v.w === 640 && v.src.includes("/file/"); });
     await page.getByText("Été à la forêt").waitFor();
     await shot("03-video");
+    // ouvrir un menu ne déplace pas la barre
+    const bar = () => page.locator(".r-bot .seek").evaluate((e) => Math.round(e.getBoundingClientRect().top)), rest = await bar();
+    await page.keyboard.press("k");
+    for (const n of ["Vitesse", "Sous-titres"]) { await page.getByRole("button", { name: n, exact: true }).click(); await page.locator(".menu-list").waitFor(); assert.equal(await bar(), rest, n); }
+    await page.getByRole("button", { name: /Taille, couleur/ }).click(); assert.equal(await bar(), rest);
+    await page.getByLabel("Taille", { exact: true }).fill("1.6"); await page.getByLabel("Hauteur").fill("60"); await page.getByRole("button", { name: "Jaune" }).click();
+    await page.getByRole("button", { name: "Léger" }).click(); await page.getByRole("button", { name: "Contour" }).click(); await page.waitForTimeout(300); await shot("03-sous-titres");
+    const st = await page.locator(".subs").evaluate((e) => { const p = getComputedStyle(e.querySelector("p")), r = e.getBoundingClientRect(); return [p.color, p.backgroundColor, r.bottom / innerHeight]; });
+    assert.deepEqual(st.slice(0, 2), ["rgb(255, 228, 92)", "rgba(0, 0, 0, 0.55)"]); assert.ok(Math.abs(st[2] - 0.4) < 0.02, String(st[2]));
+    const box = await page.locator(".menu-list").boundingBox(); assert.ok(box.y >= 0 && box.x >= 0 && box.x + box.width <= await page.evaluate(() => innerWidth));
+    await page.getByRole("button", { name: "Remettre par défaut" }).click();
+    await page.keyboard.press("Escape"); await page.keyboard.press("k");
     await page.keyboard.press("ArrowRight");
     await until("saut", async () => (await vid()).t > 10);
     await closeReader();
@@ -525,6 +537,15 @@ try {
     assert.equal(all.find((i) => i.title === "Akira").rating, 9);
     assert.equal(all.find((i) => i.title === "La Traversée").rating, 9);
   });
+  await step("export MyAnimeList lâché dans la fenêtre, puis plus récent", async () => {
+    const f = path.join(tmp, "animelist.xml"), xml = (n) => `<?xml version="1.0"?><myanimelist><myinfo></myinfo><anime><series_animedb_id>999999901</series_animedb_id><series_title><![CDATA[Essai Un 2nd Season]]></series_title><series_episodes>12</series_episodes><my_watched_episodes>${n}</my_watched_episodes><my_status>Watching</my_status></anime></myanimelist>`;
+    const go = async (n) => { await writeFile(f, xml(n)); return page.evaluate((p) => window.bridge.call("dropFiles", [[p], null, null]).then((r) => r.ok), f); };
+    assert.deepEqual(await go(3), { source: "MyAnimeList", added: 1, updated: 0, skipped: 0 });
+    assert.deepEqual(await go(5), { source: "MyAnimeList", added: 0, updated: 1, skipped: 0 });
+    assert.deepEqual(await go(2), { source: "MyAnimeList", added: 0, updated: 0, skipped: 1 });
+    const i = await item("Essai Un 2nd Season"); assert.deepEqual([i.progress, i.status, i.kind], [5, "encours", "anime"]);
+    await page.evaluate((x) => window.bridge.call("remove", [x]), i.id);
+  });
   await step("vues", async () => {
     await nav("Films"); await page.getByRole("button", { name: "Cover Flow" }).click(); await page.waitForTimeout(900); await shot("10-coverflow");
     await nav("Accueil"); await page.waitForTimeout(300); await shot("11-accueil");
@@ -651,6 +672,7 @@ try {
     const fiche = (id, kind, title, more) => writeFile(path.join(tmp, `biblio/items/${kind}/${id}.md`), `---\nid: "${id}"\nkind: "${kind}"\ntitle: "${title}"\nsource: {"catalog":"${kind === "serie" ? "tvmaze" : "anilist"}","id":"1"}\naddedAt: "2026-01-01T00:00:00Z"\n${more}\n---\n`);
     await fiche("les-quais", "serie", "Les Quais", 'status: "encours"\nprogress: 3\nfiles: [{"id":"f1","path":"/absent/Les Quais S02E03.mkv","label":"S2 E3","season":2,"episode":3}]');
     await fiche("hoshi-no-umi", "anime", "Hoshi no Umi", 'status: "termine"\nfinishedAt: "2026-02-01"');
+    await fiche("yoru-no-hi", "anime", "Yoru no Hi", 'status: "encours"\nprogress: 7\ntotal: 12');
     const sched = { checked: now, eps: [] };
     await writeFile(path.join(tmp, "data/episodes.json"), JSON.stringify({ told: now - 30 * H, all: {
       "les-quais": { ...sched, ref: "tvmaze:1", ended: false, eps: [...eps(1, [-9000, -8900, -8800]), ...eps(2, [-300, -170, -5, 50, null])] },
@@ -679,6 +701,25 @@ try {
     await openSheet("Anime", "Hoshi no Umi");
     await eps1.getByText("Tout est vu.").waitFor();
     await eps1.getByText("Hoshi no Umi 2").waitFor();
+  });
+  await step("en ligne : plateformes officielles, mes préférées d'abord, question au retour", async () => {
+    await app.evaluate(({ net, shell }) => {
+      globalThis.vu = []; shell.openExternal = async (u) => { globalThis.vu.push(u); };
+      const vrai = net.fetch.bind(net);
+      net.fetch = async (u, i) => (String(i?.body ?? "").includes("externalLinks") ? new Response(JSON.stringify({ data: { Media: { externalLinks: [{ site: "Netflix", url: "https://example.com/serie", type: "STREAMING" }, { site: "Crunchyroll", url: "https://example.com/cr", type: "STREAMING" }], streamingEpisodes: [{ title: "Episode 8 - La nuit", site: "Crunchyroll", url: "https://example.com/8" }] } } })) : vrai(u, i));
+    });
+    await nav("Réglages"); await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button", { name: "Crunchyroll" }).click(); await shot("16-plateformes");
+    await openSheet("Anime", "Yoru no Hi");
+    await page.getByRole("button", { name: "Regarder en ligne" }).click();
+    await until("plateformes", async () => (await page.locator(".places b").allInnerTexts()).join() === "Crunchyroll,Netflix");
+    await page.locator(".places", { hasText: "droit à l'épisode 8" }).waitFor(); await page.waitForTimeout(300); await shot("16-en-ligne");
+    await page.locator(".places button").first().click();
+    assert.equal(await until("navigateur", () => app.evaluate(() => globalThis.vu[0])), "https://example.com/8");
+    await page.evaluate(() => { window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus")); });
+    await page.locator(".back", { hasText: "Épisode 8 vu ?" }).waitFor(); await shot("16-retour");
+    await page.locator(".back").getByRole("button", { name: "Vu", exact: true }).click();
+    await until("avancement", async () => (await item("Yoru no Hi")).progress === 8);
+    assert.equal(await page.locator(".back").count(), 0);
   });
 } finally {
   await app.close().catch(() => {});

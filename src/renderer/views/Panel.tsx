@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
+import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Globe, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog, Field, Stars, frDate, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
+import { OnlineDialog } from "./Online.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
 export function Panel() {
@@ -25,7 +26,7 @@ export function Panel() {
 
 function Sheet({ item }: { item: Item }) {
   const { open, play, run, toast } = useStore();
-  const [modal, setModal] = useState<"" | "infos" | "catalogue" | "url" | "supprimer">("");
+  const [modal, setModal] = useState<"" | "ligne" | "infos" | "catalogue" | "url" | "supprimer">("");
   const set = (patch: Partial<Item>) => void run(api.update(item.id, patch));
   const file = nextFile(item);
   const attach = async (folder: boolean) => {
@@ -57,6 +58,7 @@ function Sheet({ item }: { item: Item }) {
             <div className="acts">
             {file && <button className="primary big" onClick={() => play({ item: item.id, file: file.id })}><Play size={18} fill="currentColor" /> {file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? file.label : ""}</button>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
+            {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
             </div>
           </div>
@@ -88,6 +90,7 @@ function Sheet({ item }: { item: Item }) {
         {item.genres.length > 0 && <p className="genres">{item.genres.join(", ")}</p>}
         {item.source?.url && <button className="link" onClick={() => void run(api.openUrl(item.source!.url!))}>Voir la page d'origine <ExternalLink size={13} /></button>}
       </div>
+      {modal === "ligne" && <OnlineDialog item={item} onClose={() => setModal("")} />}
       {modal === "infos" && <Infos item={item} onClose={() => setModal("")} />}
       {modal === "catalogue" && <Rematch item={item} onClose={() => setModal("")} />}
       {modal === "url" && <CoverUrl item={item} onClose={() => setModal("")} />}

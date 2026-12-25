@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import { readImport } from "../src/main/importers.ts";
-import { bestMatch, search } from "../src/main/catalogs.ts";
+import { bestMatch, search, fromMal } from "../src/main/catalogs.ts";
 import { setFetch } from "../src/main/http.ts";
 import { decodeText, parseProbe } from "../src/main/ffmpeg.ts";
 import { parseVtt } from "../src/renderer/readers/vtt.ts";
@@ -28,6 +28,14 @@ test("MyAnimeList", async () => {
   const xml = `<?xml version="1.0"?><myanimelist><anime><series_title><![CDATA[Frieren]]></series_title><series_episodes>28</series_episodes><my_watched_episodes>12</my_watched_episodes><my_start_date>2024-01-05</my_start_date><my_finish_date>0000-00-00</my_finish_date><my_score>9</my_score><my_status>Watching</my_status></anime></myanimelist>`;
   const { entries: [a] } = await readImport("a.xml.gz", gzipSync(xml), "jeu");
   assert.deepEqual(pick(a, "kind", "title", "total", "progress", "startedAt", "finishedAt", "rating", "status"), ["anime", "Frieren", 28, 12, "2024-01-05", undefined, 9, "encours"]);
+});
+test("MyAnimeList : le numéro mène à la bonne saison", async () => {
+  const xml = `<?xml version="1.0"?>\n\t<!-- export -->\n<myanimelist><myinfo><user_export_type>1</user_export_type></myinfo><anime><series_animedb_id>51009</series_animedb_id><series_title><![CDATA[Jujutsu Kaisen 2nd Season]]></series_title><my_status>Completed</my_status><my_tags><![CDATA[a, b]]></my_tags></anime></myanimelist>`;
+  const { source, entries: [a] } = await readImport("a.xml", Buffer.from(xml), "jeu");
+  assert.deepEqual([source, a.source?.catalog, a.source?.id, a.tags], ["MyAnimeList", "myanimelist", "51009", ["a", "b"]]);
+  setFetch((async (_: string, i: RequestInit) => { assert.deepEqual(JSON.parse(String(i.body)).variables, { ids: [51009], t: "ANIME" }); return Response.json({ data: { Page: { media: [{ id: 145064, idMal: 51009, title: { english: "JUJUTSU KAISEN Season 2", romaji: "Jujutsu Kaisen 2nd Season" }, episodes: 23, coverImage: { extraLarge: "https://x/y.jpg" } }] } } }); }) as unknown as typeof fetch);
+  const r = (await fromMal(["51009"], "ANIME")).get("51009")!;
+  assert.deepEqual([r.catalog, r.id, r.title, r.total, r.image], ["anilist", "145064", "JUJUTSU KAISEN Season 2", 23, "https://x/y.jpg"]);
 });
 test("un fichier sans titre est refusé", async () => {
   await assert.rejects(readImport("x.csv", Buffer.from("a,b\n1,2\n"), "jeu"), /titre/);

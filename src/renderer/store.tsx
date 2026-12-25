@@ -7,6 +7,7 @@ import { api, bridge } from "./api.ts";
 import { morph, openSheet } from "./motion.ts";
 
 export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
+export interface Away { item: string; title: string; label: string; rank: number }
 interface Store {
   items: Item[]; byId: Map<string, Item>; settings: Settings; roots: Root[]; setRoots(r: Root[]): void;
   broken: { file: string; why: string }[]; libraryError: string;
@@ -20,6 +21,8 @@ interface Store {
   /** calendrier des épisodes d'une série ou d'un anime */
   schedule(i: Item): Schedule | undefined;
   update: UpdateState | null; psn: PsnState | null;
+  /** parti regarder en ligne */
+  away: Away | null; setAway(a: Away | null): void;
   adding: Kind | null; add(k: Kind | null): void;
   toast(msg: string, bad?: boolean): void;
   /** lance une action et affiche son erreur éventuelle */
@@ -48,6 +51,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [psn, setPsn] = useState<PsnState | null>(null);
   const itemsRef = useRef(byId);
   itemsRef.current = byId;
+  const [away, setAway] = useState<Away | null>(null);
   const [adding, add] = useState<Kind | null>(null);
   const [toasts, setToasts] = useState<{ id: number; msg: string; bad: boolean }[]>([]);
   const viewRef = useRef(view);
@@ -132,7 +136,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const items = useMemo(() => [...byId.values()], [byId]);
   if (!data) return null;
   return (
-    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, schedule, update, psn, adding, add, toast, run, save, refresh }}>
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, schedule, update, psn, away, setAway, adding, add, toast, run, save, refresh }}>
       {children}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
     </Ctx.Provider>

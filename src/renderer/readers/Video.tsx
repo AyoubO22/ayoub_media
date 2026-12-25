@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings2, SkipForward, Volume2, VolumeX } from "lucide-react";
 import type { Track, VideoInfo } from "../../shared/types.ts";
 import { api, fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover } from "../ui.tsx";
 import { closeOr, toggleFull, useIdle, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
+import { Choice, Slide } from "./chrome.tsx";
 import { parseVtt, type Cue } from "./vtt.ts";
 
 const LANG: Record<string, string> = { fre: "fr", fra: "fr", fr: "fr", vf: "fr", vostfr: "fr", french: "fr", eng: "en", en: "en", english: "en", jpn: "ja", ja: "ja", jp: "ja", ara: "ar", ar: "ar", dut: "nl", nld: "nl", nl: "nl", ger: "de", deu: "de", de: "de", spa: "es", es: "es", ita: "it", it: "it" };
 const lang2 = (l: string) => LANG[l.toLowerCase()] ?? "";
 const names = new Intl.DisplayNames("fr", { type: "language" });
+// les codes « bibliographiques » de certains .mkv, inconnus du système
+const OLD: Record<string, string> = { chi: "zh", may: "ms", cze: "cs", gre: "el", per: "fa", rum: "ro", slo: "sk", ice: "is", alb: "sq", arm: "hy", geo: "ka", mac: "mk", bur: "my", baq: "eu", wel: "cy", tib: "bo", mao: "mi" };
+const langName = (code: string) => { if (!code || code === "und") return ""; try { return names.of(lang2(code) || OLD[code.toLowerCase()] || code) ?? code; } catch { return code; } };
 const trackName = (t: Track, i: number) => {
-  const l = lang2(t.lang);
-  const n = l ? names.of(l)! : t.lang;
-  return [n && n[0].toUpperCase() + n.slice(1), t.title].filter(Boolean).join(", ") || `Piste ${i + 1}`;
+  const n = langName(t.lang);
+  return [n && n[0].toUpperCase() + n.slice(1), t.title.replace(/_/g, " ")].filter(Boolean).join(", ") || `Piste ${i + 1}`;
 };
 const clock = (s: number) => {
   s = Math.max(0, Math.floor(s || 0));
@@ -36,6 +39,10 @@ async function catchUp(v: HTMLVideoElement, by: number, live: () => boolean, res
     v.style.visibility = "";
   }
 }
+/** L'allure des sous-titres, gardée d'un film à l'autre. */
+interface Look { color: string; back: string; edge: string; font: string; bold: string; low: number }
+const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", bold: "oui", low: 9 };
+const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
 type Mode = "direct" | "copy" | "h264";
 
 export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
@@ -65,7 +72,9 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const [subBusy, setSubBusy] = useState(false);
   const [delay, setDelay] = useState(0);
   const [subSize, setSubSize] = useStored("taille-st", 1);
-  const [menu, setMenu] = useState<"" | "audio" | "sub" | "speed">("");
+  const [kept, setLook] = useStored<Partial<Look>>("allure-st", {});
+  const look = { ...LOOK, ...kept };
+  const [menu, setMenu] = useState<"" | "audio" | "sub" | "look" | "speed">("");
   const pos = usePosition(item, file, 10_000);
   const duration = info?.duration || (Number.isFinite(video.current?.duration) ? video.current!.duration : 0);
   const idle = useIdle(2600, paused || Boolean(menu) || !info?.hasVideo);
@@ -177,6 +186,8 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     ArrowUp: () => setVolume(Math.min(1, volume + 0.05)), ArrowDown: () => setVolume(Math.max(0, volume - 0.05)), n: () => onNext?.(), Escape: menu ? () => setMenu("") : closeOr(onClose),
   });
   const text = useMemo(() => cues.filter((c) => time + delay >= c.start && time + delay < c.end).map((c) => c.text), [cues, time, delay]);
+  // pendant les réglages, un exemple quand personne ne parle
+  const shownText = text.length || menu !== "look" ? text : ["Voici à quoi ressemblent\ntes sous-titres."];
   // « timeupdate » ne passe que 4 fois par seconde : trop lent pour des sous-titres
   useEffect(() => {
     if (paused || !cues.length) return;
@@ -184,17 +195,18 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     return () => clearInterval(t);
   }, [paused, cues, target]);
 
-  const subs = [...(info?.subs ?? []).map((s, i) => ({ id: s.id, name: trackName(s, i), text: s.text })), ...extra.map((e) => ({ id: e.id, name: e.title, text: true }))];
+  const mine = lang2(settings.subLang), first = (l: string) => Number(Boolean(mine) && lang2(l) === mine);
+  const subs = [...(info?.subs ?? []).map((s, i) => ({ id: s.id, name: trackName(s, i), text: s.text, lang: s.lang })).sort((a, b) => first(b.lang) - first(a.lang)), ...extra.map((e) => ({ id: e.id, name: e.title, text: true }))];
   const external = async () => { if (await run(api.openExternal(item.id, file.id).then(() => true))) onClose(); };
   return (
-    <div className={`player${idle ? " idle" : ""}`} onClick={(e) => { if (menu && !(e.target as Element).closest(".pop, .menu")) setMenu(""); }}>
+    <div className={`player${idle ? " idle" : ""}`} onClick={(e) => { if (menu && !(e.target as Element).closest(".menu")) setMenu(""); }}>
       <video ref={video} className={info && !info.hasVideo ? "hidden" : ""} onClick={() => (menu ? setMenu("") : toggle())} onDoubleClick={toggleFull}
         onTimeUpdate={() => { if (target === null && !video.current!.seeking) { setTime(now()); if (!video.current!.paused) record(); } }}
         onPlay={() => setPaused(false)} onPause={() => { setPaused(true); if (target === null) record(true); }}
         onWaiting={() => setWaiting(true)} onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)} onError={onError}
         onEnded={() => { if (duration && now() / duration > 0.92) { pos.save({ value: Math.round(duration), total: Math.round(duration), done: true }); pos.flush(); if (onNext) onNext(); } }} />
       {info && !info.hasVideo && <div className="listen"><Cover item={item} /><h1>{file.label}</h1><p>{item.title}{item.creator ? `, ${item.creator}` : ""}</p></div>}
-      {text.length > 0 && <div className="subs" style={{ "--s": subSize } as React.CSSProperties}>{text.map((t, i) => <p key={i}>{t}</p>)}</div>}
+      {shownText.length > 0 && <div className={`subs ${look.edge} ${look.font}${look.low < 20 ? " bas" : ""}`} style={{ "--s": subSize, bottom: `${look.low}%`, color: look.color, "--fond": `rgb(0 0 0 / ${look.back}%)`, fontWeight: look.bold === "oui" ? 600 : 400 } as React.CSSProperties}>{shownText.map((t, i) => <p key={i}>{t}</p>)}</div>}
       {waiting && !error && <div className="spin" role="status" aria-label="Chargement" />}
       {error && <div className="oops"><p>{error}</p><button onClick={external}><ExternalLink size={15} /> Ouvrir avec une autre app</button></div>}
       <header className="r-top">
@@ -222,13 +234,25 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
             {(info?.audio.length ?? 0) > 1 && <Pop icon={<Languages size={18} />} label="Audio" on={menu === "audio"} toggle={() => setMenu(menu === "audio" ? "" : "audio")}>
               {info!.audio.map((t, i) => <button key={i} aria-pressed={audio === i} onClick={() => { setMenu(""); const t0 = now(); void load(info!.direct && i === 0 ? "direct" : mode === "direct" ? (info!.copyVideo ? "copy" : "h264") : mode, i, t0); }}>{trackName(t, i)}</button>)}
             </Pop>}
-            {info?.hasVideo && <Pop icon={<Captions size={18} />} label="Sous-titres" on={menu === "sub"} toggle={() => setMenu(menu === "sub" ? "" : "sub")}>
-              <button aria-pressed={!sub} onClick={() => setSub("")}>Aucun</button>
-              {subs.map((s) => <button key={s.id} disabled={!s.text} title={s.text ? "" : "Sous-titres en images : ouvre ce film avec une autre app pour les voir."} aria-pressed={sub === s.id} onClick={() => setSub(s.id)}>{s.name}{!s.text && " (images)"}</button>)}
-              <button onClick={async () => { const p = await run(api.pickSubtitle()); if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }}>Choisir un fichier…</button>
-              {sub && <div className="tune"><span>Décalage</span><button aria-label="Sous-titres plus tard" onClick={() => setDelay((d) => +(d - 0.25).toFixed(2))}>−</button><b>{(-delay || 0).toLocaleString("fr")} s</b><button aria-label="Sous-titres plus tôt" onClick={() => setDelay((d) => +(d + 0.25).toFixed(2))}>+</button></div>}
-              {sub && <div className="tune"><span>Taille</span><button aria-label="Plus petit" onClick={() => setSubSize(Math.max(0.6, +(subSize - 0.1).toFixed(1)))}>−</button><b>{Math.round(subSize * 100)} %</b><button aria-label="Plus grand" onClick={() => setSubSize(Math.min(2, +(subSize + 0.1).toFixed(1)))}>+</button></div>}
-              {subBusy && <p>Lecture des sous-titres. Sur un gros fichier, ça peut prendre une minute la première fois.</p>}
+            {info?.hasVideo && <Pop icon={<Captions size={18} />} label="Sous-titres" on={menu === "sub" || menu === "look"} wide={menu === "look"} toggle={() => setMenu(menu === "sub" || menu === "look" ? "" : "sub")}>
+              {menu === "look" ? <span className="sub-look">
+                <button onClick={() => setMenu("sub")}><ArrowLeft size={15} /> Sous-titres</button>
+                <Slide label="Taille" min={0.6} max={3} step={0.1} value={subSize} show={`${Math.round(subSize * 100)} %`} onChange={setSubSize} />
+                <Slide label="Hauteur" min={2} max={85} value={look.low} show={`${look.low} %`} onChange={(low) => setLook({ ...look, low })} />
+                <span className="hues" role="group" aria-label="Couleur">{COLORS.map(([c, l]) => <button key={c} aria-label={l} title={l} aria-pressed={look.color === c} style={{ background: c }} onClick={() => setLook({ ...look, color: c })} />)}<input type="color" aria-label="Autre couleur" title="Autre couleur" value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value })} /></span>
+                <Choice label="Fond" value={look.back} onChange={(back) => setLook({ ...look, back })} options={[["0", "Aucun"], ["55", "Léger"], ["90", "Noir"]]} />
+                <Choice label="Bord des lettres" value={look.edge} onChange={(edge) => setLook({ ...look, edge })} options={[["sans-bord", "Aucun"], ["ombre", "Ombre"], ["contour", "Contour"]]} />
+                <Choice label="Police" value={look.font} onChange={(font) => setLook({ ...look, font })} options={[["sans", "Simple"], ["ronde", "Ronde"], ["serif", "Livre"]]} />
+                <Choice label="Gras" value={look.bold} onChange={(bold) => setLook({ ...look, bold })} options={[["oui", "Oui"], ["non", "Non"]]} />
+                <button onClick={() => { setLook({}); setSubSize(1); }}><RotateCcw size={14} /> Remettre par défaut</button>
+              </span> : <>
+                <button onClick={() => setMenu("look")}><Settings2 size={15} /> Taille, couleur, position…</button>
+                {sub && <div className="tune"><span>Décalage</span><button aria-label="Sous-titres plus tôt" onClick={() => setDelay((d) => +(d + 0.25).toFixed(2))}>−</button><b>{(-delay || 0).toLocaleString("fr")} s</b><button aria-label="Sous-titres plus tard" onClick={() => setDelay((d) => +(d - 0.25).toFixed(2))}>+</button></div>}
+                {subBusy && <p>Lecture des sous-titres. Sur un gros fichier, ça peut prendre une minute la première fois.</p>}
+                <button aria-pressed={!sub} onClick={() => setSub("")}>Aucun</button>
+                {subs.map((s) => <button key={s.id} disabled={!s.text} title={s.text ? "" : "Sous-titres en images : ouvre ce film avec une autre app pour les voir."} aria-pressed={sub === s.id} onClick={() => setSub(s.id)}>{s.name}{!s.text && " (images)"}</button>)}
+                <button onClick={async () => { const p = await run(api.pickSubtitle()); if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }}>Choisir un fichier…</button>
+              </>}
             </Pop>}
             <Pop icon={<Gauge size={18} />} label="Vitesse" on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
             {info?.hasVideo && <button className="icon" aria-label="Image dans l'image" title="Image dans l'image" onClick={() => void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current?.requestPictureInPicture().catch(() => {}))}><PictureInPicture2 size={18} /></button>}
@@ -239,6 +263,6 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     </div>
   );
 }
-function Pop({ icon, label, on, toggle, children }: { icon: React.ReactNode; label: string; on: boolean; toggle(): void; children: React.ReactNode }) {
-  return <span className="menu"><button className="icon" aria-label={label} title={label} aria-expanded={on} onClick={toggle}>{icon}</button>{on && <span className="menu-list pop">{children}</span>}</span>;
+function Pop({ icon, label, on, toggle, wide, children }: { wide?: boolean; icon: React.ReactNode; label: string; on: boolean; toggle(): void; children: React.ReactNode }) {
+  return <span className="menu"><button className="icon" aria-label={label} title={label} aria-expanded={on} onClick={toggle}>{icon}</button>{on && <span className={wide ? "menu-list wide" : "menu-list"}>{children}</span>}</span>;
 }

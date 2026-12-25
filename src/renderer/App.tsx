@@ -11,6 +11,7 @@ import { Shelf } from "./views/Shelf.tsx";
 import { Disks } from "./views/Disks.tsx";
 import { Prefs } from "./views/Prefs.tsx";
 import { Panel } from "./views/Panel.tsx";
+import { Back } from "./views/Online.tsx";
 import { AddDialog } from "./views/Add.tsx";
 import { VideoPlayer } from "./readers/Video.tsx";
 import { AudioPlayer } from "./readers/Audio.tsx";
@@ -85,6 +86,7 @@ class Guard extends Component<{ onError(): void; children: ReactNode }, { failed
 }
 
 /** Fichiers lâchés depuis le Finder : sur la fiche ouverte, ou dans la bibliothèque. */
+const importText = (r: { source: string; added: number; updated: number; skipped: number }) => `${r.source} : ${r.added} ajoutées${r.updated ? `, ${r.updated} mises à jour` : ""}${r.skipped ? `, ${r.skipped} déjà là` : ""}.`;
 function DropZone() {
   const { openId, byId, view, run, toast, playing } = useStore();
   const [on, setOn] = useState(false);
@@ -103,7 +105,7 @@ function DropZone() {
       if (!files(e)) return;
       const paths = [...e.dataTransfer!.files].map((f) => bridge.pathOf(f)).filter(Boolean);
       const { openId: id, view: v } = live.current;
-      if (paths.length) void run(api.dropFiles(paths, id, KINDS.some((k) => k.id === v) ? (v as (typeof KINDS)[number]["id"]) : null)).then((n) => { if (n) toast(id ? (n > 1 ? `${n} fichiers rattachés.` : "Fichier rattaché.") : n > 1 ? `${n} œuvres ajoutées.` : "Ajouté à ta bibliothèque."); });
+      if (paths.length) void run(api.dropFiles(paths, id, KINDS.some((k) => k.id === v) ? (v as (typeof KINDS)[number]["id"]) : null)).then((n) => { if (n && typeof n === "object") toast(importText(n)); else if (n) toast(id ? (n > 1 ? `${n} fichiers rattachés.` : "Fichier rattaché.") : n > 1 ? `${n} œuvres ajoutées.` : "Ajouté à ta bibliothèque."); });
     };
     const l = [["dragenter", enter], ["dragleave", leave], ["dragover", over], ["drop", drop]] as const;
     for (const [n, f] of l) window.addEventListener(n, f);
@@ -136,6 +138,7 @@ function Shell() {
         {adding && <AddDialog />}
         <Badge />
       </div>
+      <Back />
       <DropZone />
       <Guard key={playing?.file ?? ""} onError={() => { play(null); toast("Le lecteur a rencontré un problème et s'est fermé.", true); }}><Reader /></Guard>
       {heard && <AudioPlayer key={heard.id + (listening.file.split("~")[1] === undefined ? "" : listening.file.split("~")[0])} item={heard} fileId={listening.file} at={listening.at} />}

@@ -44,6 +44,18 @@ export async function anilistTrailer(id: string): Promise<string | undefined> {
   return t?.site === "youtube" ? t.id : undefined;
 }
 
+/** Les plateformes d'un pays, d'après JustWatch ; TMDB ne donne qu'une page commune à toutes. */
+export async function tmdbProviders(kind: "movie" | "tv", id: string, key: string, country: string) {
+  const c = (await getJson(...tmdbUrl(`${kind}/${id}/watch/providers`, key))).results?.[country] ?? {};
+  const names = (...l: any[][]) => [...new Set(l.flatMap((x) => x ?? []).map((p: any) => String(p.provider_name)))];
+  return { url: String(c.link ?? `https://www.themoviedb.org/${kind}/${id}/watch`), included: names(c.flatrate), free: names(c.free, c.ads), paid: names(c.rent, c.buy) };
+}
+export async function anilistStreams(id: string, by: "id" | "idMal"): Promise<{ links: { site: string; url: string }[]; episodes: { title: string; site: string; url: string }[] }> {
+  const query = `query($i:Int){Media(${by}:$i,type:ANIME){externalLinks{site url type isDisabled} streamingEpisodes{title url site}}}`;
+  const m = (await getJson("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query, variables: { i: Number(id) } }) })).data?.Media;
+  return { links: (m?.externalLinks ?? []).filter((l: any) => l.type === "STREAMING" && !l.isDisabled && l.url), episodes: m?.streamingEpisodes ?? [] };
+}
+
 // ---------- sans clé ----------
 async function tvmaze(q: string): Promise<CatalogResult[]> {
   const data = await getJson<any[]>(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);
@@ -65,17 +77,34 @@ async function wikipedia(q: string, what: "film" | "video game"): Promise<Catalo
       creator: p.description.match(/\b(?:directed )?by (.+)$/i)?.[1], image: p.original?.source, synopsis: p.extract, url: p.fullurl,
     }));
 }
-const ANILIST = `query($q:String,$t:MediaType){Page(perPage:20){media(search:$q,type:$t,isAdult:false){id siteUrl format episodes volumes chapters description(asHtml:false) genres
- startDate{year} title{romaji english native} coverImage{extraLarge} studios(isMain:true){nodes{name}} staff(perPage:4,sort:RELEVANCE){edges{role node{name{full}}}}}}}`;
+const MEDIA = `{id idMal siteUrl format episodes volumes chapters description(asHtml:false) genres
+ startDate{year} title{romaji english native} coverImage{extraLarge} studios(isMain:true){nodes{name}} staff(perPage:4,sort:RELEVANCE){edges{role node{name{full}}}}}`;
+const ANILIST = `query($q:String,$t:MediaType){Page(perPage:20){media(search:$q,type:$t,isAdult:false)${MEDIA}}}`;
+/** Les fiches exactes à partir des numéros MyAnimeList : un titre confond facilement deux saisons. */
+export async function fromMal(ids: string[], type: "ANIME" | "MANGA"): Promise<Map<string, CatalogResult>> {
+  const all = new Map<string, CatalogResult>();
+  for (let k = 0; k < ids.length; k += 50) {
+    if (k) await new Promise((r) => setTimeout(r, 2100));
+    const data = await getJson("https://graphql.anilist.co", {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ query: `query($ids:[Int],$t:MediaType){Page(perPage:50){media(idMal_in:$ids,type:$t)${MEDIA}}}`, variables: { ids: ids.slice(k, k + 50).map(Number), t: type } }),
+    });
+    for (const m of data.data?.Page?.media ?? []) all.set(String(m.idMal), anilistItem(m, type));
+  }
+  return all;
+}
 async function anilist(q: string, type: "ANIME" | "MANGA"): Promise<CatalogResult[]> {
   const data = await getJson("https://graphql.anilist.co", {
     method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ query: ANILIST, variables: { q, t: type } }),
   });
-  return (data.data?.Page?.media ?? []).filter((m: any) => m.format !== "NOVEL").map((m: any): CatalogResult => ({
+  return (data.data?.Page?.media ?? []).filter((m: any) => m.format !== "NOVEL").map((m: any) => anilistItem(m, type));
+}
+function anilistItem(m: any, type: "ANIME" | "MANGA"): CatalogResult {
+  return {
     catalog: "anilist", id: String(m.id), title: m.title.english ?? m.title.romaji, originalTitle: m.title.romaji, year: m.startDate?.year ? String(m.startDate.year) : undefined,
     creator: type === "ANIME" ? m.studios?.nodes?.[0]?.name : [...new Set((m.staff?.edges ?? []).filter((e: any) => /story|art/i.test(e.role)).map((e: any) => e.node.name.full))].join(", "),
     image: m.coverImage?.extraLarge, genres: m.genres, synopsis: strip(m.description), total: (type === "ANIME" ? m.episodes : m.volumes) ?? undefined, url: m.siteUrl,
-  }));
+  };
 }
 async function jikan(q: string, type: "anime" | "manga"): Promise<CatalogResult[]> {
   const data = await getJson(`https://api.jikan.moe/v4/${type}?limit=20&sfw=true&q=${encodeURIComponent(q)}`);
