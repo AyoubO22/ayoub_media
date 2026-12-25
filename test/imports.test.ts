@@ -74,6 +74,12 @@ test("musique : titres et albums mêlés, sans doublon ni karaoké en tête", ()
   ], "stromae papaoutai");
   assert.deepEqual(got.map((x) => [x.title, x.format]), [["papaoutai", "Titre"], ["Papaoutai", "Single"], ["Racine carrée", "Album"], ["Papaoutai (Karaoke Version)", "Titre"]]);
 });
+test("musique : l'original avant les reprises", () => {
+  const r = (title: string, creator: string, popularity?: number) => ({ catalog: "x", id: title + creator, title, creator, format: "Titre", popularity });
+  const got = mergeMusic([[r("Aïcha | Cheb Khaled - American 50s' jazz Algerian Raï Fusion", "Taoufik3"), r('Aicha (Cheb Khaled "Soul Cover")', "Grimmusik"), r("Aïcha", "Khaled", 0.8)]], "cheb khaled aicha");
+  assert.equal(got[0].creator, "Khaled");
+  assert.equal(mergeMusic([[r("Bohemian Rhapsody", "Groupe Inconnu"), r("Bohemian Rhapsody", "Queen", 0.95)]], "bohemian rhapsody")[0].creator, "Queen");
+});
 test("musique : une source en panne n'empêche pas les autres ; jeux : pochette récente de Steam", async () => {
   const keys = { tmdbKey: "", igdbId: "", igdbSecret: "" };
   setFetch((async (u: string) => (u.includes("deezer.com/search/track") ? Response.json({ data: [{ id: 7, title: "Rare", artist: { name: "Moi" }, album: { title: "A", cover_xl: "c" }, preview: "p" }] }) : new Response("", { status: 500 }))) as typeof fetch);

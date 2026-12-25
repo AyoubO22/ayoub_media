@@ -114,7 +114,7 @@ function reach(id: string, fileId: string) {
 const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
 
 function fromCatalog(r: CatalogResult): Partial<Item> {
-  const { catalog, id, image: _image, images: _images, format: _format, preview: _preview, ...rest } = r;
+  const { catalog, id, image: _image, images: _images, format: _format, preview: _preview, popularity: _popularity, ...rest } = r;
   return { ...Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "url")), genres: r.genres ?? [], source: { catalog, id, url: r.url } };
 }
 async function tryCover(id: string, ...urls: (string | undefined)[]) {

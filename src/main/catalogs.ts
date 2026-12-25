@@ -167,7 +167,7 @@ async function deezer(q: string, what: "album" | "track"): Promise<CatalogResult
   return (data.data ?? []).map((d: any): CatalogResult => ({
     catalog: "deezer", id: `${what}/${d.id}`, title: d.title, creator: d.artist?.name, url: d.link,
     format: what === "track" ? "Titre" : d.record_type === "single" ? "Single" : d.record_type === "ep" ? "EP" : "Album", image: (what === "track" ? d.album : d)?.cover_xl,
-    ...(what === "track" ? { preview: d.preview || undefined, synopsis: d.album?.title ? `Titre de l'album « ${d.album.title} ».` : "" } : {}),
+    ...(what === "track" ? { preview: d.preview || undefined, popularity: d.rank ? Math.min(1, d.rank / 1e6) : undefined, synopsis: d.album?.title ? `Titre de l'album « ${d.album.title} ».` : "" } : {}),
   }));
 }
 async function deezerDetails(r: CatalogResult): Promise<CatalogResult> {
@@ -185,25 +185,30 @@ async function musicbrainz(q: string): Promise<CatalogResult[]> {
 /** Albums et titres de plusieurs catalogues, sans doublon, les plus proches de la demande d'abord. */
 export function mergeMusic(lists: CatalogResult[][], q: string): CatalogResult[] {
   const words = norm(q).split(" ").filter(Boolean), whole = words.join(" ");
-  const seen = new Set<string>();
-  const out: { r: CatalogResult; score: number }[] = [];
+  const seen = new Map<string, { r: CatalogResult; score: number; pop: number }>();
   // à tour de rôle, pour que l'ordre de chaque catalogue compte autant
   for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) {
     const r = l[i];
     if (!r?.title) continue;
     const title = norm(r.title), artist = norm(r.creator ?? "");
     const key = `${r.format === "Titre"}|${title}|${artist.split(" ").slice(0, 2).join(" ")}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const twin = seen.get(key);
+    if (twin) { twin.pop = Math.max(twin.pop, r.popularity ?? 0); twin.r = { ...r, ...twin.r, preview: twin.r.preview ?? r.preview }; continue; }
     const hay = ` ${title} ${artist} `, plain = norm(r.title.replace(/\s*[([].*$/, ""));
     let score = words.filter((w) => hay.includes(` ${w}`)).length / words.length * 10;
+    const asked = (t: string) => t.length > 0 && t.split(" ").every((w) => words.includes(w));
+    // « cheb khaled aicha » : le titre et l'artiste tiennent chacun dans la demande, même si elle en dit plus
+    if (asked(plain)) score += 2;
+    if (asked(artist)) score += 2;
+    // un titre à rallonge qui cite l'artiste est presque toujours une reprise
+    score -= Math.min(4, plain.split(" ").filter((w) => !words.some((q) => w.startsWith(q))).length * 0.4);
     if (title === whole || plain === whole) score += 3;
     if (artist === whole) score += 3;
     if (whole === `${plain} ${artist}` || whole === `${artist} ${plain}`) score += 4;
-    if (/\b(karaoke|tribute|made famous|cover version|in the style of|8 bit|lullaby)\b/.test(hay) && !/karaoke|tribute|cover|8 bit|lullaby/.test(whole)) score -= 6;
-    out.push({ r, score: score - i * 0.03 });
+    if (/\b(karaoke|tribute|made famous|cover version|in the style of|cover|covered|originally performed|8 bit|lullaby)\b/.test(hay) && !/karaoke|tribute|cover|8 bit|lullaby/.test(whole)) score -= 6;
+    seen.set(key, { r, score: score - i * 0.03, pop: r.popularity ?? 0 });
   }
-  return out.sort((a, b) => b.score - a.score).slice(0, 80).map((x) => x.r);
+  return [...seen.values()].sort((a, b) => b.score + b.pop * 1.5 - a.score - a.pop * 1.5).slice(0, 80).map((x) => x.r);
 }
 async function music(q: string): Promise<CatalogResult[]> {
   const wave = async (...jobs: Promise<CatalogResult[]>[]) => {

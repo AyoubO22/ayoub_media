@@ -74,6 +74,8 @@ export interface CatalogResult {
   steamId?: string;
   /** musique : « Album », « Single », « Titre »… */
   format?: string;
+  /** musique : succès du titre, de 0 à 1 */
+  popularity?: number;
   /** musique : extrait de 30 secondes */
   preview?: string;
 }
