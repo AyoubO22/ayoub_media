@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings } from "../shared/types.ts";
-import { KINDS, extOf, norm, readerFor } from "../shared/kinds.ts";
+import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, search } from "./catalogs.ts";
@@ -38,6 +38,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const cacheDir = () => path.join(app.getPath("userData"), "cache");
 let settings: Settings;
+/** Les matières du système (barre latérale, menus) suivent le thème choisi dans l'app. */
+const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
     libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", audioLang: "", subLang: "fre",
@@ -48,9 +50,11 @@ async function loadSettings() {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") await rename(settingsFile(), `${settingsFile()}.abime`).catch(() => {});
   }
   settings = { ...base, ...saved };
+  dress();
 }
 async function saveSettings(patch: Partial<Settings>) {
   settings = { ...settings, ...patch };
+  dress();
   await mkdir(path.dirname(settingsFile()), { recursive: true });
   await writeFile(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
   await rename(`${settingsFile()}.tmp`, settingsFile());
@@ -146,6 +150,7 @@ async function enrich(jobs: typeof queue) {
     const job = queue.shift()!;
     const item = lib.items.get(job.id);
     if (!item) continue;
+    win?.setProgressBar((total - queue.length - 1) / total);
     send("enrich", { done: total - queue.length - 1, total, title: item.title });
     try {
       if (job.image) await tryCover(item.id, job.image);
@@ -175,6 +180,7 @@ async function enrich(jobs: typeof queue) {
   }
   working = false;
   total = 0;
+  win?.setProgressBar(-1);
   send("enrich", null);
 }
 
@@ -236,6 +242,39 @@ const api = {
   },
   coverFromData: (id: string, data: Uint8Array) => lib.setCover(id, data),
 
+  /** Fichiers lâchés depuis le Finder. Rend le nombre de fichiers rattachés ou d'œuvres ajoutées. */
+  async dropFiles(paths: string[], id: string | null, kind: Kind | null) {
+    const all: string[] = [];
+    for (const p of paths) {
+      if (!(await stat(p)).isDirectory()) { all.push(p); continue; }
+      const inside = await walk(p);
+      all.push(...(inside.length ? inside : [`${p}/`]));
+    }
+    const k = id ? lib.get(id).kind : kind;
+    const groups = groupFiles(all, { path: path.dirname(paths[0]), kind: k ?? "auto" }, id ? [] : lib.items.values());
+    const files = groups.flatMap((g) => g.files);
+    if (!files.length) throw new Error("Aucun fichier que l'app sache lire. Vidéos, musiques, PDF, EPUB, CBZ, CBR et dossiers d'images fonctionnent.");
+    if (!id) return api.importGroups(groups);
+    await lib.addFiles(id, files);
+    void coverFromFile(id);
+    return files.length;
+  },
+  badge(n: number) { app.setBadgeCount(Math.max(0, Math.floor(n))); },
+  /** Menu du clic droit, celui du système. */
+  cardMenu(id: string) {
+    const i = lib.get(id), f = nextFile(i);
+    const set = (patch: Partial<Item>) => void lib.update(id, patch).catch((e) => console.error(e));
+    Menu.buildFromTemplate([
+      ...(f ? [{ label: f.position && !f.position.done ? "Reprendre" : "Ouvrir", click: () => send("play", { item: id, file: f.id }) }] : []),
+      { label: "Voir la fiche", click: () => send("open", id) },
+      { type: "separator" },
+      ...STATUSES.map((s): Electron.MenuItemConstructorOptions => ({ label: statusLabel(i.kind, s), type: "radio", checked: i.status === s, click: () => set({ status: s }) })),
+      { type: "separator" },
+      { label: "Favori", type: "checkbox", checked: Boolean(i.favorite), click: () => set({ favorite: !i.favorite }) },
+      { label: "Ma note", submenu: [...[10, 8, 6, 4, 2].map((n): Electron.MenuItemConstructorOptions => ({ label: "★".repeat(n / 2), type: "radio", checked: i.rating === n, click: () => set({ rating: n }) })), { type: "separator" }, { label: "Effacer", enabled: Boolean(i.rating), click: () => set({ rating: undefined }) }] },
+      ...(f ? [{ type: "separator" as const }, { label: "Montrer dans le Finder", click: () => void filePath(id, f.id).then((p) => shell.showItemInFolder(p), (e) => send("oops", (e as Error).message)) }] : []),
+    ]).popup({ window: win ?? undefined });
+  },
   async attachFiles(id: string, folder: boolean) {
     const item = lib.get(id);
     const picked = await pick({ properties: folder ? ["openDirectory"] : ["openFile", "multiSelections"] });
@@ -403,7 +442,7 @@ const MIME: Record<string, string> = {
   mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", mkv: "video/x-matroska", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", m4b: "audio/mp4", aac: "audio/aac",
   flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav",
 };
-const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' https: data: blob:; font-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'";
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' https: data: blob:; font-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' data: blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'";
 
 async function sendFile(file: string, req: Request, headers: Record<string, string> = {}): Promise<Response> {
   const { size } = await stat(file);
@@ -469,7 +508,9 @@ async function handle(req: Request): Promise<Response> {
 // ---------- fenêtre ----------
 function createWindow() {
   win = new BrowserWindow({
-    width: 1360, height: 880, minWidth: 900, minHeight: 600, show: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#111214",
+    width: 1360, height: 880, minWidth: 900, minHeight: 600, show: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 },
+    // sur Mac, la barre latérale laisse deviner ce qu'il y a derrière la fenêtre
+    ...(process.platform === "darwin" ? { vibrancy: "sidebar" as const, visualEffectState: "followWindow" as const, backgroundColor: "#00000000" } : { backgroundColor: "#111214" }),
     webPreferences: { preload: path.join(here, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once("ready-to-show", () => win?.show());
@@ -522,6 +563,8 @@ void app.whenReady().then(async () => {
   // au lancement, puis en surveillant les fiches ajoutées et les sorties du jour
   const watch = () => void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
   setTimeout(watch, 4000);
+  // une pochette qui n'était pas arrivée : nouvel essai à chaque lancement
+  setTimeout(() => { const l = [...(lib?.items.values() ?? [])].filter((i) => i.source && !i.cover).map((i) => ({ id: i.id })); if (l.length) void enrich(l); }, 3000);
   setInterval(watch, 5 * 60_000);
   let before = "";
   setInterval(() => {

@@ -274,7 +274,7 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
         // les doigts ont quitté le trackpad
         if (!w.spent && live.current && live.current.goal === null) release(live.current.dir > 0 ? (live.current.t > 0.3 ? 1 : 0) : live.current.t < 0.7 ? 0 : 1);
         w.sum = 0; w.spent = false;
-      }, 110);
+      }, 170);
       if (w.spent) return;
       const flat = Math.abs(e.deltaX) >= Math.abs(e.deltaY);
       const d = flat ? -e.deltaX : -e.deltaY * forward;

@@ -3,7 +3,7 @@ import { FileDown, HardDrive, Play, Search } from "lucide-react";
 import { KINDS, nextFile, statusLabel, totalTime } from "../../shared/kinds.ts";
 import type { Item } from "../../shared/types.ts";
 import { useStore } from "../store.tsx";
-import { Card, Cover, progressOf, span } from "../ui.tsx";
+import { Ambient, Card, Cover, progressOf, span } from "../ui.tsx";
 import { News } from "./Episodes.tsx";
 import { matches } from "./Shelf.tsx";
 
@@ -17,7 +17,7 @@ export function Home() {
       <div className="page">
         <h1>« {query.trim()} »</h1>
         {!found.length && <div className="none"><p>Rien dans ta bibliothèque.</p><button onClick={() => add("film")}><Search size={16} /> Chercher dans les catalogues</button></div>}
-        {KINDS.map((k) => { const l = found.filter((i) => i.kind === k.id); return l.length > 0 && <section key={k.id}><h2>{k.plural}</h2><div className="grid">{l.map((i) => <Card key={i.id} item={i} />)}</div></section>; })}
+        {KINDS.map((k) => { const l = found.filter((i) => i.kind === k.id); return l.length > 0 && <section key={k.id}><h2>{k.plural}</h2><div className="grid">{l.map((i, n) => <Card key={i.id} item={i} n={n} />)}</div></section>; })}
       </div>
     );
   }
@@ -39,10 +39,11 @@ export function Home() {
   const loved = items.filter((i) => i.favorite);
   const todo = items.filter((i) => i.status === "envie" && i.files.length).slice(0, 14);
   return (
-    <div className="page">
+    <div className="page home">
+      <Ambient item={first ?? recent[0]} />
       {first && (
         <section className="resume">
-          <button className="resume-art" onClick={() => open(first.id)} aria-label={`Fiche de ${first.title}`}><Cover item={first} /></button>
+          <button className="resume-art" onClick={() => open(first.id)} aria-label={`Fiche de ${first.title}`}><span data-cover={first.id}><Cover item={first} /></span></button>
           <div>
             <h1>{first.title}</h1>
             <p>{[first.creator, first.year].filter(Boolean).join(", ")}</p>
@@ -64,7 +65,7 @@ export function Home() {
 }
 function Strip({ title, list }: { title: string; list: Item[] }) {
   if (!list.length) return null;
-  return <section><h2>{title}</h2><div className="strip">{list.map((i) => <Card key={i.id} item={i} />)}</div></section>;
+  return <section><h2>{title}</h2><div className="strip">{list.map((i, n) => <Card key={i.id} item={i} n={n} />)}</div></section>;
 }
 
 export function Journal() {
@@ -97,8 +98,8 @@ function Bars({ title, data, empty }: { title: string; data: { label: string; fu
   return (
     <figure className="chart">
       <figcaption>{title}</figcaption>
-      {max ? <ol className="bars">{data.map((d) => (
-        <li key={d.full} tabIndex={0} aria-label={`${d.full} : ${d.n}`}><span className="tip">{d.full} : {d.n}</span><em>{d.n || ""}</em><i style={{ height: `${(d.n / max) * 100}%` }} /><span>{d.label}</span></li>
+      {max ? <ol className="bars">{data.map((d, k) => (
+        <li key={d.full} tabIndex={0} aria-label={`${d.full} : ${d.n}`}><span className="tip">{d.full} : {d.n}</span><em>{d.n || ""}</em><i style={{ height: `${(d.n / max) * 100}%`, "--n": k } as React.CSSProperties} /><span>{d.label}</span></li>
       ))}</ol> : <p className="none">{empty}</p>}
     </figure>
   );

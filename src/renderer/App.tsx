@@ -1,7 +1,8 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { BarChart3, BookOpen, CalendarDays, Clapperboard, Disc3, Gamepad2, HardDrive, House, LibraryBig, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
-import { api } from "./api.ts";
+import { api, bridge } from "./api.ts";
+import { follow, watched } from "../shared/episodes.ts";
 import { StoreProvider, useStore, type View } from "./store.tsx";
 import { Home, Journal, Stats } from "./views/Home.tsx";
 import { Shelf } from "./views/Shelf.tsx";
@@ -21,7 +22,7 @@ const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBi
 
 function Side() {
   const { view, go, items, query, setQuery, enrich, voice, byId } = useStore();
-  const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}><Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
+  const link = (v: View, label: string, Icon: typeof House, n?: number) => <button key={v} aria-current={view === v && !query ? "page" : undefined} onClick={() => go(v)}>{view === v && !query && <span className="pill" />}<Icon size={17} /> {label}{n ? <i>{n}</i> : null}</button>;
   return (
     <nav className="side" aria-label="Navigation">
       <div className="drag" />
@@ -73,6 +74,42 @@ class Guard extends Component<{ onError(): void; children: ReactNode }, { failed
   render() { return this.state.failed ? null : this.props.children; }
 }
 
+/** Fichiers lâchés depuis le Finder : sur la fiche ouverte, ou dans la bibliothèque. */
+function DropZone() {
+  const { openId, byId, view, run, toast, playing } = useStore();
+  const [on, setOn] = useState(false);
+  const depth = useRef(0);
+  const live = useRef({ openId, view, playing });
+  live.current = { openId, view, playing };
+  useEffect(() => {
+    const files = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files")) && !live.current.playing;
+    const enter = (e: DragEvent) => { if (files(e)) { depth.current++; setOn(true); } };
+    const leave = (e: DragEvent) => { if (files(e) && --depth.current <= 0) { depth.current = 0; setOn(false); } };
+    const over = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = files(e) ? "copy" : "none"; };
+    const drop = (e: DragEvent) => {
+      e.preventDefault();
+      depth.current = 0;
+      setOn(false);
+      if (!files(e)) return;
+      const paths = [...e.dataTransfer!.files].map((f) => bridge.pathOf(f)).filter(Boolean);
+      const { openId: id, view: v } = live.current;
+      if (paths.length) void run(api.dropFiles(paths, id, KINDS.some((k) => k.id === v) ? (v as (typeof KINDS)[number]["id"]) : null)).then((n) => { if (n) toast(id ? (n > 1 ? `${n} fichiers rattachés.` : "Fichier rattaché.") : n > 1 ? `${n} œuvres ajoutées.` : "Ajouté à ta bibliothèque."); });
+    };
+    const l = [["dragenter", enter], ["dragleave", leave], ["dragover", over], ["drop", drop]] as const;
+    for (const [n, f] of l) window.addEventListener(n, f);
+    return () => { for (const [n, f] of l) window.removeEventListener(n, f); };
+  }, []);
+  if (!on) return null;
+  return <div className="drop"><div><HardDrive size={30} /><b>{openId ? `Rattacher à « ${byId.get(openId)?.title} »` : "Lâche tes fichiers ici"}</b><small>Ils restent là où ils sont rangés.</small></div></div>;
+}
+/** Nombre d'épisodes sortis à voir, sur l'icône du Dock. */
+function Badge() {
+  const { items, schedule } = useStore();
+  const n = items.reduce((s, i) => { const c = i.status === "encours" && watched(i.status) ? schedule(i) : undefined; return s + (c?.eps.length ? follow(i, c, Date.now()).behind : 0); }, 0);
+  useEffect(() => { void api.badge(n); }, [n]);
+  return null;
+}
+
 function Shell() {
   const { view, query, adding, playing, play, toast, listening, byId, libraryError, refresh, run } = useStore();
   const heard = listening && byId.get(listening.item);
@@ -87,7 +124,9 @@ function Shell() {
         </main>
         <Panel />
         {adding && <AddDialog />}
+        <Badge />
       </div>
+      <DropZone />
       <Guard key={playing?.file ?? ""} onError={() => { play(null); toast("Le lecteur a rencontré un problème et s'est fermé.", true); }}><Reader /></Guard>
       {heard && <AudioPlayer key={heard.id + (listening.file.split("~")[1] === undefined ? "" : listening.file.split("~")[0])} item={heard} fileId={listening.file} at={listening.at} />}
     </div>

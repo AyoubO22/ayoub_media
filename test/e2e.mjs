@@ -17,7 +17,7 @@ await mkdir(path.join(tmp, "data"));
 await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark" }));
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ...(process.env.PART && process.env.PART !== "folio" ? [] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data") } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -42,7 +42,8 @@ const openSheet = async (kind, title) => { await nav(kind); await page.getByRole
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
 try {
-  await step("* accueil vide", async () => { if (only !== "folio") await classic(); await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
+  if (only !== "folio") await classic();
+  await step("* accueil vide", async () => { await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
   await step("* analyse du disque", async () => {
     await nav("Disques");
     await pick(disk);
@@ -474,7 +475,7 @@ try {
   await step("vues", async () => {
     await nav("Films"); await page.getByRole("button", { name: "Cover Flow" }).click(); await page.waitForTimeout(900); await shot("10-coverflow");
     await nav("Accueil"); await page.waitForTimeout(300); await shot("11-accueil");
-    await nav("Journal"); await shot("12-journal"); await nav("Statistiques"); await shot("13-stats");
+    await nav("Journal"); await shot("12-journal"); await nav("Statistiques"); await page.waitForTimeout(1100); await shot("13-stats");
     await openSheet("Films", "La Traversée"); await page.waitForTimeout(400); await shot("14-fiche");
     await page.keyboard.press("Escape");
     await page.getByLabel("Rechercher dans ma bibliothèque").fill("lina"); await page.locator(".card", { hasText: "La Traversée" }).waitFor();
@@ -498,6 +499,28 @@ try {
     const id = (await item("Phantom Essai")).id;
     await page.evaluate((x) => window.bridge.call("remove", [x]), id);
     await until("retirée", async () => { const l = await seen(); return l.length === 1 && l[0].v === "visible"; });
+  });
+  await step("fichiers lâchés, menu du clic droit", async () => {
+    await mkdir(path.join(tmp, "Lâchés"));
+    await writeFile(path.join(tmp, "Lâchés/Vagues T01.cbz"), await readFile(path.join(disk, "Mangas/Sora T01.cbz")));
+    await writeFile(path.join(tmp, "Lâchés/notes.txt"), "rien");
+    const n = await page.evaluate((p) => window.bridge.call("dropFiles", [[p], null, "manga"]), path.join(tmp, "Lâchés"));
+    assert.equal(n.ok, 1);
+    const v = await until("ajouté", async () => item("Vagues")); assert.equal(v.kind, "manga");
+    assert.match((await page.evaluate((p) => window.bridge.call("dropFiles", [[p], null, null]), path.join(tmp, "Lâchés/notes.txt"))).error, /Aucun fichier/);
+    // le vrai geste : un fichier du Finder arrive avec son chemin
+    await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "x.txt")); window.dispatchEvent(new DragEvent("dragenter", { dataTransfer: d })); });
+    await page.locator(".drop").waitFor(); await shot("16-depot");
+    await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(["x"], "x.txt")); window.dispatchEvent(new DragEvent("drop", { dataTransfer: d })); });
+    await page.locator(".drop").waitFor({ state: "detached" });
+    await app.evaluate(({ Menu }) => { Menu.prototype.popup = function () { globalThis.lastMenu = this; }; });
+    await nav("Mangas"); await page.getByRole("button", { name: "Grille" }).click();
+    await page.locator(".card", { hasText: "Vagues" }).click({ button: "right" });
+    const labels = await until("menu", () => app.evaluate(() => globalThis.lastMenu?.items.map((x) => x.label)));
+    assert.ok(labels.includes("Voir la fiche") && labels.includes("Favori") && labels.includes("Montrer dans le Finder"), labels.join());
+    await app.evaluate(() => globalThis.lastMenu.items.find((x) => x.label === "Favori").click());
+    await until("favori", async () => (await item("Vagues")).favorite);
+    await page.evaluate((x) => window.bridge.call("remove", [x]), v.id);
   });
   await step("disque débranché puis déplacé", async () => {
     await rename(disk, `${disk}2`);

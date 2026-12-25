@@ -9,7 +9,9 @@ Films, séries, anime, mangas, livres, jeux vidéo et musique dans une seule app
 - **Audiolivres et musique** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
-- **Lecture** : PDF, EPUB, mangas en CBZ, CBR ou dossier d'images (droite à gauche, double page, défilement).
+- **Livres** : PDF et EPUB ouverts comme de vrais livres en 3D (Folio), avec stylos, surligneurs et marque-pages. Une lecture classique reste à un clic (taille du texte, recherche, lire en écoutant).
+- **Mangas** : PDF, CBZ, CBR ou dossier d'images ; la page se courbe et suit la main, de droite à gauche, avec bande de vignettes et aperçu.
+- **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, épisodes à voir sur l'icône du Dock.
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
 
 Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix…) ne s'ouvrent pas. Les sous-titres en images (PGS, VobSub) demandent une autre app, comme IINA ou VLC, qu'on peut ouvrir depuis la fiche.
@@ -37,6 +39,8 @@ items/film/dune.md      en-tête (titre, note, dates, fichiers…) puis ton avis
 covers/dune-xxxx.jpg
 sync/…json              calage texte et voix des livres analysés
 ```
+
+Les annotations faites dans le livre en 3D restent dans les données de l'app, dans le même dossier que les réglages.
 
 Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Ayoub Media/settings.json`.
 

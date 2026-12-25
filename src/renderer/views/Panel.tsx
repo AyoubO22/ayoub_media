@@ -6,7 +6,7 @@ import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
+import { Ambient, Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
@@ -20,7 +20,7 @@ export function Panel() {
     return () => window.removeEventListener("keydown", esc);
   }, [Boolean(item)]);
   if (!item) return null;
-  return <aside className="panel" key={item.id} aria-label={`Fiche de ${item.title}`}><Sheet item={item} /></aside>;
+  return <aside className="panel" key={item.id} aria-label={`Fiche de ${item.title}`}><Ambient item={item} /><Sheet item={item} /></aside>;
 }
 
 function Sheet({ item }: { item: Item }) {
@@ -49,7 +49,7 @@ function Sheet({ item }: { item: Item }) {
       </header>
       <div className="panel-body">
         <div className="hero">
-          <Cover item={item} />
+          <span className="hero-art"><Cover item={item} /></span>
           <div>
             <h1>{item.title}</h1>
             {item.originalTitle && item.originalTitle !== item.title && <p className="orig">{item.originalTitle}</p>}

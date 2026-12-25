@@ -27,3 +27,11 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Folio (livres en 3D)
+
+https://github.com/proclus381/folio — pas de licence publiée. Son code n'est pas dans ce dépôt ; il est récupéré pendant la fabrication (voir `folio/LISEZMOI.md`). Usage personnel : demander l'accord de l'auteur avant toute publication ou distribution de l'app.
+
+## pdf-lib
+
+https://github.com/Hopding/pdf-lib — licence MIT, © 2019 Andrew Dillon.

@@ -5,7 +5,7 @@ import { STATUSES, kindInfo, nextFile, norm, statusLabel } from "../../shared/ki
 import { CoverFlow, type CoverFlowItem } from "../vendor/cover-flow";
 import { coverUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Card, hue } from "../ui.tsx";
+import { Ambient, Card, hue } from "../ui.tsx";
 
 type Sort = "recent" | "titre" | "note" | "annee" | "fini";
 const SORTS: Record<Sort, [string, (a: Item, b: Item) => number]> = {
@@ -48,7 +48,8 @@ export function Shelf({ kind }: { kind: Kind }) {
   const count = (s: typeof status) => mine.filter((i) => s === "tout" || (s === "favoris" ? i.favorite : s === "fichiers" ? i.files.length : i.status === s)).length;
   return (
     <div className="shelf">
-      <header className="head">
+      {flow && <Ambient item={current} />}
+      <header className="head bar-top">
         <h1>{info.plural}</h1>
         <div className="head-tools">
           {tags.length > 0 && <select aria-label="Étiquette" value={tag} onChange={(e) => setTag(e.target.value)}><option value="">Toutes les étiquettes</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>}
@@ -69,7 +70,7 @@ export function Shelf({ kind }: { kind: Kind }) {
             {current && <button onClick={() => open(current.id)}>Voir la fiche</button>}
           </div>
         </div>
-      ) : <div className="grid">{shown.map((i) => <Card key={i.id} item={i} />)}</div>}
+      ) : <div className="grid">{shown.map((i, n) => <Card key={i.id} item={i} n={n} />)}</div>}
     </div>
   );
 }

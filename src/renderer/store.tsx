@@ -4,6 +4,7 @@ import { readerFor } from "../shared/kinds.ts";
 import { hasEpisodes, type Schedule, type Schedules } from "../shared/episodes.ts";
 import type { SyncState } from "../shared/sync.ts";
 import { api, bridge } from "./api.ts";
+import { morph, openSheet } from "./motion.ts";
 
 export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
 interface Store {
@@ -34,7 +35,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [enrich, setEnrich] = useState<Store["enrich"]>(null);
   const [view, setView] = useState<View>("accueil");
   const [query, setQuery] = useState("");
-  const [openId, open] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openRef = useRef(openId);
+  openRef.current = openId;
+  const open = useCallback((id: string | null) => { const from = openRef.current; if (id !== from) openSheet(from, id, () => setOpenId(id)); }, []);
   const [playing, setPlaying] = useState<Store["playing"]>(null);
   const [listening, listen] = useState<Store["listening"]>(null);
   const [voice, setVoice] = useState<Store["voice"]>(null);
@@ -61,10 +65,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setEpisodes(r.episodes);
     setData({ settings: r.settings, broken: r.broken, error: r.error });
   }, []);
-  const go = useCallback((v: View) => { setView(v); setQuery(""); open(null); }, []);
+  const go = useCallback((v: View) => { if (v !== viewRef.current || openRef.current) morph("page", () => { setView(v); setQuery(""); setOpenId(null); }); else setQuery(""); }, []);
   // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
   const play = useCallback((p: Store["playing"]) => {
-    if (!p) { setPlaying(null); void api.releaseFiles(); return; }
+    if (!p) { morph("lecteur", () => setPlaying(null)); void api.releaseFiles(); return; }
     void run(api.checkFile(p.item, p.file)).then((ok) => { if (!ok) return;
       const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file);
       const type = f && readerFor(f.path);
@@ -92,6 +96,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (name === "episodes") setEpisodes({ ...d });
       if (name === "news") toast(`${d.title} : ${d.body}`);
       if (name === "open") open(d);
+      if (name === "play") play(d);
+      if (name === "oops") toast(d, true);
       if (name === "sync") {
         setVoice(d.state?.state === "encours" ? d : null);
         const title = itemsRef.current.get(d.item)?.title;
@@ -104,7 +110,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         else go(d);
       }
     });
-  }, [refresh, go, toast]);
+  }, [refresh, go, toast, open, play]);
 
   const theme = data?.settings.theme;
   useEffect(() => {

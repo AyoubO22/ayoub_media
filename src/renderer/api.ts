@@ -1,6 +1,6 @@
 import type { Api } from "../main/main.ts";
 
-interface Bridge { call(name: string, args: unknown[]): Promise<{ ok?: unknown; error?: string }>; on(cb: (name: string, data: any) => void): () => void }
+interface Bridge { call(name: string, args: unknown[]): Promise<{ ok?: unknown; error?: string }>; on(cb: (name: string, data: any) => void): () => void; pathOf(f: File): string; mac: boolean }
 export const bridge = (window as unknown as { bridge: Bridge }).bridge;
 
 type Remote = { [K in keyof Api]: (...a: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>> };
