@@ -4,6 +4,7 @@ import { KINDS, nextFile, statusLabel, totalTime } from "../../shared/kinds.ts";
 import type { Item } from "../../shared/types.ts";
 import { useStore } from "../store.tsx";
 import { Card, Cover, progressOf, span } from "../ui.tsx";
+import { News } from "./Episodes.tsx";
 import { matches } from "./Shelf.tsx";
 
 const lastUse = (i: Item) => i.files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), "") || i.updatedAt;
@@ -53,6 +54,7 @@ export function Home() {
           </div>
         </section>
       )}
+      <News />
       <Strip title="En cours" list={rest} />
       <Strip title="Prêts à ouvrir" list={todo} />
       <Strip title="Ajoutés récemment" list={recent} />

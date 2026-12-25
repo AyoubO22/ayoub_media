@@ -160,7 +160,7 @@ export class Library {
   }
 
   /** Position de lecture, avec le statut et l'avancement qui en découlent. */
-  async savePosition(id: string, fileId: string, pos: Omit<FilePosition, "at">): Promise<Item> {
+  async savePosition(id: string, fileId: string, pos: Omit<FilePosition, "at">, reach?: { rank: number; more: boolean }): Promise<Item> {
     const item = this.get(id);
     const old = item.files.find((f) => f.id === fileId);
     if (!old) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
@@ -169,14 +169,14 @@ export class Library {
     const patch: Partial<Item> = { files };
     const doneCount = files.filter((f) => f.position?.done).length;
     if (item.status === "envie" || item.status === "pause") patch.status = "encours";
-    if (["serie", "anime", "manga"].includes(item.kind)) patch.progress = Math.max(item.progress ?? 0, doneCount);
+    if (["serie", "anime", "manga"].includes(item.kind)) patch.progress = Math.max(item.progress ?? 0, !reach?.rank ? doneCount : done ? reach.rank : 0);
     if (item.kind === "livre" && files.length === 1 && pos.total > 1 && !pos.loc) {
       patch.progress = Math.round(pos.value);
       patch.total ??= item.total ?? pos.total;
     }
     const book = item.kind === "livre" ? bookProgress({ ...item, files }) : null;
     const complete = book ? Math.max(book.read, book.listened) >= 1 : files.every((f) => f.position?.done) && (!["serie", "anime", "manga"].includes(item.kind) || files.length >= (item.total ?? 0));
-    if (complete && !old.position?.done && item.status !== "termine") patch.status = "termine";
+    if (complete && !reach?.more && !old.position?.done && item.status !== "termine") patch.status = "termine";
     return this.update(id, patch);
   }
 
@@ -187,12 +187,13 @@ export class Library {
     return this.update(id, { [field]: { ...old, [day]: Math.round((old[day] ?? 0) + seconds) } });
   }
 
-  async setDone(id: string, fileId: string, done: boolean): Promise<Item> {
+  async setDone(id: string, fileId: string, done: boolean, reach?: { rank: number; more: boolean }): Promise<Item> {
     if (done) {
       const f = this.get(id).files.find((x) => x.id === fileId);
-      return this.savePosition(id, fileId, { value: f?.position?.value ?? 0, total: f?.position?.total ?? 0, loc: f?.position?.loc, done: true });
+      return this.savePosition(id, fileId, { value: f?.position?.value ?? 0, total: f?.position?.total ?? 0, loc: f?.position?.loc, done: true }, reach);
     }
     const files = this.get(id).files.map((f) => (f.id === fileId ? { ...f, position: undefined } : f));
+    if (reach?.rank) return this.update(id, { files, progress: Math.min(this.get(id).progress ?? 0, reach.rank - 1) });
     return this.update(id, { files, progress: files.filter((f) => f.position?.done).length });
   }
 

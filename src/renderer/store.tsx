@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Item, Kind, Root, Settings } from "../shared/types.ts";
 import { readerFor } from "../shared/kinds.ts";
+import { hasEpisodes, type Schedule, type Schedules } from "../shared/episodes.ts";
 import type { SyncState } from "../shared/sync.ts";
 import { api, bridge } from "./api.ts";
 
@@ -15,6 +16,8 @@ interface Store {
   listening: { item: string; file: string; at?: number } | null; listen(p: { item: string; file: string; at?: number } | null): void;
   /** analyse vocale en cours */
   voice: { item: string; state: SyncState } | null;
+  /** calendrier des épisodes d'une série ou d'un anime */
+  schedule(i: Item): Schedule | undefined;
   adding: Kind | null; add(k: Kind | null): void;
   toast(msg: string, bad?: boolean): void;
   /** lance une action et affiche son erreur éventuelle */
@@ -35,6 +38,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState<Store["playing"]>(null);
   const [listening, listen] = useState<Store["listening"]>(null);
   const [voice, setVoice] = useState<Store["voice"]>(null);
+  const [episodes, setEpisodes] = useState<Schedules>({});
   const itemsRef = useRef(byId);
   itemsRef.current = byId;
   const [adding, add] = useState<Kind | null>(null);
@@ -54,6 +58,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const r = await api.init();
     setById(new Map(r.items.map((i) => [i.id, i])));
     setRoots(r.roots);
+    setEpisodes(r.episodes);
     setData({ settings: r.settings, broken: r.broken, error: r.error });
   }, []);
   const go = useCallback((v: View) => { setView(v); setQuery(""); open(null); }, []);
@@ -84,6 +89,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       if (name === "roots") setRoots(d);
       if (name === "enrich") setEnrich(d);
+      if (name === "episodes") setEpisodes({ ...d });
+      if (name === "news") toast(`${d.title} : ${d.body}`);
+      if (name === "open") open(d);
       if (name === "sync") {
         setVoice(d.state?.state === "encours" ? d : null);
         const title = itemsRef.current.get(d.item)?.title;
@@ -107,10 +115,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener("change", set);
   }, [theme]);
 
+  const schedule = useCallback((i: Item) => { const s = hasEpisodes(i.kind) ? episodes[i.id] : undefined; return s?.ref === (i.source ? `${i.source.catalog}:${i.source.id}` : i.title) ? s : undefined; }, [episodes]);
   const items = useMemo(() => [...byId.values()], [byId]);
   if (!data) return null;
   return (
-    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, adding, add, toast, run, save, refresh }}>
+    <Ctx.Provider value={{ items, byId, settings: data.settings, broken: data.broken, libraryError: data.error, roots, setRoots, enrich, view, go, query, setQuery, openId, open, playing, play, listening, listen, voice, schedule, adding, add, toast, run, save, refresh }}>
       {children}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "toast bad" : "toast"}>{t.msg}</div>)}</div>
     </Ctx.Provider>

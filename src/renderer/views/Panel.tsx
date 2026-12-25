@@ -7,6 +7,7 @@ import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLab
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog, Field, Stars, span, useDraft } from "../ui.tsx";
+import { Episodes } from "./Episodes.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
 export function Panel() {
@@ -71,6 +72,7 @@ function Sheet({ item }: { item: Item }) {
           <Field label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, avec Lina…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} />
         </div>
 
+        <Episodes item={item} />
         <Tracking item={item} />
         <Review value={item.review} onSave={(review) => set({ review })} />
 

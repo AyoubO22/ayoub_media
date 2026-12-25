@@ -29,6 +29,8 @@ async function tmdbDetails(r: CatalogResult, key: string): Promise<CatalogResult
   return { ...r, genres: (d.genres ?? []).map((g: any) => g.name), creator: (people ?? []).map((p: any) => p.name).join(", ") || undefined, total: d.number_of_episodes };
 }
 
+export const tmdbImdb = async (id: string, key: string): Promise<string | undefined> => (await getJson(...tmdbUrl(`tv/${id}/external_ids`, key))).imdb_id || undefined;
+
 // ---------- sans clé ----------
 async function tvmaze(q: string): Promise<CatalogResult[]> {
   const data = await getJson<any[]>(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);

@@ -2,6 +2,8 @@
 import { bestMatch, details, search } from "../src/main/catalogs.ts";
 import { getImage } from "../src/main/http.ts";
 import { imageExt } from "../src/main/library.ts";
+import { anilistSchedules, tvmazeSchedule } from "../src/main/releases.ts";
+import type { Schedule } from "../src/shared/episodes.ts";
 import type { Kind } from "../src/shared/types.ts";
 
 const keys = { tmdbKey: "", igdbId: "", igdbSecret: "" };
@@ -16,3 +18,15 @@ await Promise.all(cases.map(async ([kind, q, year]) => {
     console.log(`ok  ${kind} : ${r.title} | ${r.creator} | ${r.year} | ${r.catalog} | pochette ${img} | ${r.genres?.slice(0, 3)} | résumé ${r.synopsis?.length ?? 0} car. | total ${r.total}`);
   } catch (e) { process.exitCode = 1; console.log(`KO  ${kind} « ${q} » : ${(e as Error).message}`); }
 }));
+
+const tell = (name: string, s?: Omit<Schedule, "ref" | "checked">) => {
+  const next = s?.eps.find((e) => e.t && e.t > Date.now());
+  if (!s?.eps.length) process.exitCode = 1;
+  console.log(`${s?.eps.length ? "ok" : "KO"}  épisodes ${name} : ${s?.eps.length} | dernier ${JSON.stringify(s?.eps.at(-1))} | fini ${s?.ended} | prochain ${next ? `${next.n} le ${new Date(next.t!).toISOString()}` : "aucun"} | suite ${s?.sequel?.title}`);
+};
+try {
+  const show = async (q: string) => tell(q, await tvmazeSchedule((await search("serie", q, keys))[0].id));
+  await show("Breaking Bad"); await show("The Simpsons");
+  const a = await anilistSchedules([1, 21, 16498], "id"), m = await anilistSchedules([1], "idMal");
+  tell("Cowboy Bebop", a.get(1)); tell("One Piece", a.get(21)); tell("L'Attaque des Titans", a.get(16498)); tell("Cowboy Bebop (MAL)", m.get(1));
+} catch (e) { process.exitCode = 1; console.log(`KO  calendrier : ${(e as Error).message}`); }

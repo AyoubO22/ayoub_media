@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -14,6 +14,8 @@ import { getImage, setFetch } from "./http.ts";
 import { readImport, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
+import { Releases } from "./releases.ts";
+import { rankOf } from "../shared/episodes.ts";
 import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
 
@@ -87,6 +89,23 @@ async function filePath(itemId: string, fileId: string): Promise<string> {
   return f.path;
 }
 
+const releases = new Releases({
+  file: path.join(app.getPath("userData"), "episodes.json"), items: () => lib.items.values(), settings: () => settings, send: (s) => send("episodes", s),
+  notify(title, body, item) {
+    send("news", { title, body, item });
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body });
+    n.on("click", () => { if (win?.isMinimized()) win.restore(); win?.show(); if (item) send("open", item); });
+    n.show();
+  },
+});
+/** Rang de l'épisode d'un fichier, et s'il en reste après lui (sorti ou à venir). */
+function reach(id: string, fileId: string) {
+  const item = lib.get(id), s = releases.of(item), f = item.files.find((x) => x.id === fileId);
+  if (!s || !f) return undefined;
+  const rank = rankOf(s, f.season, f.episode);
+  return { rank, more: Math.max(rank, item.progress ?? 0) < s.eps.length || !s.ended };
+}
 const sync = new Sync({ lib: () => lib, here, userData: app.getPath("userData"), filePath, send });
 
 function fromCatalog(r: CatalogResult): Partial<Item> {
@@ -180,7 +199,7 @@ async function importEntries(entries: Entry[]) {
 
 // ---------- ce que l'interface peut demander ----------
 const api = {
-  init: () => ({ items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
+  init: () => ({ episodes: releases.all, items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
   setSettings: (patch: Partial<Settings>) => saveSettings(patch),
   search: (kind: Kind, q: string) => search(kind, q, settings),
   async addFromCatalog(kind: Kind, r: CatalogResult, status: Item["status"]) {
@@ -224,8 +243,26 @@ const api = {
     return lib.get(id);
   },
   async detachFile(id: string, fileId: string) { await sync.forget(id, [fileId]); return lib.update(id, { files: lib.get(id).files.filter((f) => f.id !== fileId) }); },
-  savePosition: (id: string, fileId: string, pos: Omit<FilePosition, "at">) => lib.savePosition(id, fileId, pos),
-  setDone: (id: string, fileId: string, done: boolean) => lib.setDone(id, fileId, done),
+  savePosition: (id: string, fileId: string, pos: Omit<FilePosition, "at">) => lib.savePosition(id, fileId, pos, reach(id, fileId)),
+  setDone: (id: string, fileId: string, done: boolean) => lib.setDone(id, fileId, done, reach(id, fileId)),
+  /** « J'ai vu jusqu'à cet épisode » : le statut suit. */
+  async seen(id: string, rank: number) {
+    const item = lib.get(id), s = releases.of(item);
+    const patch: Partial<Item> = { progress: rank };
+    if (s && rank >= s.eps.length && s.ended) patch.status = "termine";
+    else if (rank > 0 || item.status === "termine") patch.status = "encours";
+    if (item.status === "termine" && patch.status === "encours") patch.finishedAt = undefined;
+    return lib.update(id, patch);
+  },
+  episodesCheck: (id: string) => releases.check(id),
+  async addSequel(id: string) {
+    const r = await releases.sequel(lib.get(id));
+    const old = [...lib.items.values()].find((i) => i.kind === "anime" && i.source?.catalog === "anilist" && i.source.id === r.id);
+    if (old) return old;
+    const item = await lib.create({ ...fromCatalog(r), kind: "anime", title: r.title, status: "envie" });
+    void tryCover(item.id, r.image);
+    return item;
+  },
   async checkFile(id: string, fileId: string) { await filePath(id, fileId); return true; },
   async openExternal(id: string, fileId: string) {
     const err = await shell.openPath(await filePath(id, fileId));
@@ -452,6 +489,12 @@ void app.whenReady().then(async () => {
   });
   menu();
   createWindow();
+  await releases.load();
+  send("episodes", releases.all);
+  // au lancement, puis en surveillant les fiches ajoutées et les sorties du jour
+  const watch = () => void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
+  setTimeout(watch, 4000);
+  setInterval(watch, 5 * 60_000);
   let before = "";
   setInterval(() => {
     const r = rootsOnline();

@@ -384,6 +384,41 @@ try {
     assert.deepEqual(clean(await items()), clean(before));
     assert.equal((await readdir(path.join(tmp, "biblio/items/film"))).filter((n) => n.endsWith(".tmp")).length, 0);
   });
+  await step("épisodes : à voir, sorties, avancement, suite", async () => {
+    await app.close();
+    const H = 3_600_000, now = Date.now(), eps = (s, l) => l.map((h, k) => ({ s, n: k + 1, name: `Titre ${s}.${k + 1}`, t: h === null ? null : now + h * H }));
+    const fiche = (id, kind, title, more) => writeFile(path.join(tmp, `biblio/items/${kind}/${id}.md`), `---\nid: "${id}"\nkind: "${kind}"\ntitle: "${title}"\nsource: {"catalog":"${kind === "serie" ? "tvmaze" : "anilist"}","id":"1"}\naddedAt: "2026-01-01T00:00:00Z"\n${more}\n---\n`);
+    await fiche("les-quais", "serie", "Les Quais", 'status: "encours"\nprogress: 3\nfiles: [{"id":"f1","path":"/absent/Les Quais S02E03.mkv","label":"S2 E3","season":2,"episode":3}]');
+    await fiche("hoshi-no-umi", "anime", "Hoshi no Umi", 'status: "termine"\nfinishedAt: "2026-02-01"');
+    const sched = { checked: now, eps: [] };
+    await writeFile(path.join(tmp, "data/episodes.json"), JSON.stringify({ told: now - 30 * H, all: {
+      "les-quais": { ...sched, ref: "tvmaze:1", ended: false, eps: [...eps(1, [-9000, -8900, -8800]), ...eps(2, [-300, -170, -5, 50, null])] },
+      "hoshi-no-umi": { ...sched, ref: "anilist:1", ended: true, eps: eps(1, [-20000, -19000]), sequel: { id: "2", title: "Hoshi no Umi 2", status: "encours", year: 2026 } },
+    } }));
+    ({ app, page } = await launch());
+    await page.getByRole("heading", { name: "Nouveaux épisodes" }).waitFor();
+    await page.locator(".news", { hasText: "3 épisodes, le dernier" }).waitFor();
+    await page.locator(".news", { hasText: "Suite en cours de diffusion" }).waitFor();
+    await page.locator(".news", { hasText: "S2 É4" }).waitFor();
+    await page.locator(".toast", { hasText: "Les Quais : S2 É3 : Titre 2.3 est sorti" }).waitFor();
+    await shot("15-nouveaux-episodes");
+    await openSheet("Séries", "Les Quais");
+    const eps1 = page.locator(".eps");
+    await eps1.getByText("S2 É1 : Titre 2.1").waitFor();
+    await eps1.getByRole("button", { name: "Vu", exact: true }).click();
+    await until("un de plus", async () => (await item("Les Quais")).progress === 4);
+    await shot("15-fiche-serie");
+    // finir le fichier S2E3 mène au 6e épisode, sans terminer une série qui continue
+    await page.evaluate(() => window.bridge.call("savePosition", ["les-quais", "f1", { value: 99, total: 100, done: true }]));
+    await until("rang du fichier", async () => { const i = await item("Les Quais"); return i.progress === 6 && i.status === "encours"; });
+    await eps1.getByText("Tu es à jour.").waitFor();
+    await eps1.getByRole("button", { name: /Titre 2\.2/ }).click();
+    await until("retour en arrière", async () => (await item("Les Quais")).progress === 4);
+    assert.ok(await eps1.getByRole("button", { name: /Titre 2\.4/ }).isDisabled());
+    await openSheet("Anime", "Hoshi no Umi");
+    await eps1.getByText("Tout est vu.").waitFor();
+    await eps1.getByText("Hoshi no Umi 2").waitFor();
+  });
 } finally {
   await app.close().catch(() => {});
   await rm(tmp, { recursive: true, force: true });
