@@ -1,0 +1,22 @@
+name: kwestd-backend
+on:
+  push:
+    branches: [main]
+    paths: [kwestd-backend/**, .github/workflows/kwestd-backend.yml]
+  pull_request:
+    paths: [kwestd-backend/**, .github/workflows/kwestd-backend.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: kwestd-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - run: ./mvnw -B verify
+      - run: docker build -t kwestd-backend .
