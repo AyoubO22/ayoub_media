@@ -33,14 +33,21 @@ jobs:
         continue-on-error: true # une panne d'un site ne doit pas empêcher de fabriquer l'app
         run: node test/live.ts
       - run: npm run dist -- --${{ matrix.arch }}
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # signature locale (« ad hoc »), sans certificat : sans elle macOS dit l'app endommagée
+          CSC_FOR_PULL_REQUEST: "true"
+      - name: Signature et puce visée
+        run: |
+          APP="$(echo release/mac*/"Ayoub Media.app")"
+          codesign --verify --deep --strict "$APP"
+          file "$APP/Contents/MacOS/Ayoub Media" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 2
       - name: Essai de l'app fabriquée
         if: matrix.arch == 'arm64'
         run: |
           npm install --no-save playwright
           mkdir -p shots
           export APP_BIN="$PWD/release/mac-arm64/Ayoub Media.app/Contents/MacOS/Ayoub Media" SHOTS="$PWD/shots"
-          codesign --verify --deep "release/mac-arm64/Ayoub Media.app"
           PART=video node test/e2e.mjs
           PART=reste node test/e2e.mjs
       - uses: actions/upload-artifact@v4
