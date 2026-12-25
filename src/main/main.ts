@@ -12,7 +12,8 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
 import { whereToWatch } from "./watch.ts";
-import { downloadFrenchSubtitle, downloadWithAniCli } from "./anime.ts";
+import { downloadWithAniCli } from "./anime.ts";
+import { findSubtitle } from "./opensubtitles.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
@@ -427,10 +428,12 @@ const api = {
     if (!added) throw new Error("L'épisode téléchargé n'a pas pu être ajouté à la fiche.");
     return { item: id, file: added.id };
   },
-  async downloadFrenchSubtitle(id: string, fileId: string) {
+  /** Cherche un sous-titre sur OpenSubtitles ; `again` oublie un échec récent. */
+  async findSubtitle(id: string, fileId: string, lang: string, again?: boolean) {
     const item = lib.get(id), file = item.files.find((f) => f.id === fileId);
     if (!file) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
-    return downloadFrenchSubtitle(await filePath(id, fileId), item, file, settings.openSubtitlesKey, cacheDir());
+    const p = await findSubtitle(await filePath(id, fileId), item, file, lang, settings.openSubtitlesKey, cacheDir(), again);
+    return p && { id: `f${p}` };
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },

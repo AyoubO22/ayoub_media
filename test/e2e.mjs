@@ -136,6 +136,26 @@ try {
     await until("lecture", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0; }, 20_000);
     await closeReader();
   });
+  await step("anime : sous-titres trouvés en ligne, gardés, et cherchés à la main", async () => {
+    await app.evaluate(({ net }) => {
+      globalThis.os = []; globalThis.vraiFetch = net.fetch; const vrai = net.fetch.bind(net);
+      net.fetch = async (u, i) => {
+        u = String(u); if (!/opensubtitles|sous-titres\.example/.test(u)) return vrai(u, i);
+        globalThis.os.push(u); const q = new URL(u).searchParams;
+        if (u.includes("/subtitles?")) return new Response(JSON.stringify({ data: q.get("moviehash") ? [{ attributes: { moviehash_match: true, files: [{ file_id: 9 }], feature_details: {} } }] : [] }));
+        if (u.endsWith("/download")) return new Response(JSON.stringify({ link: "https://sous-titres.example/9" }));
+        return new Response("1\n00:00:00,000 --> 00:09:00,000\nTrouvé en ligne\n");
+      };
+    });
+    await nav("Réglages"); await page.getByLabel("Clé API OpenSubtitles").fill("cle"); await page.getByLabel("Clé API OpenSubtitles").blur();
+    const asked = () => app.evaluate(() => globalThis.os.length);
+    await openSheet("Anime", "Hoshi"); await page.getByRole("button", { name: /^(Ouvrir|Reprendre|Lire|Revoir)/ }).first().click();
+    await page.getByText("Trouvé en ligne").waitFor(); const n = await asked(); assert.equal(n, 3);
+    await page.getByRole("button", { name: "Sous-titres", exact: true }).click(); await page.getByRole("button", { name: "Français, OpenSubtitles" }).waitFor(); await page.getByRole("button", { name: "Chercher sur OpenSubtitles" }).waitFor(); await shot("03-opensubtitles");
+    await page.keyboard.press("Escape"); await closeReader();
+    await page.getByRole("button", { name: /^(Ouvrir|Reprendre|Lire|Revoir)/ }).first().click(); await page.getByText("Trouvé en ligne").waitFor(); assert.equal(await asked(), n); await closeReader();
+    await app.evaluate(({ net }) => { net.fetch = globalThis.vraiFetch; });
+  });
   const snd = () => page.evaluate(() => { const a = document.querySelector("audio"); return a && { t: a.currentTime, paused: a.paused, rate: a.playbackRate }; });
   const row = (label) => page.locator(".files .file", { hasText: label });
   await step("audiolivre en fond pendant qu'on navigue", async () => {

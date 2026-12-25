@@ -10,6 +10,7 @@ import { parseVtt, type Cue } from "./vtt.ts";
 
 const LANG: Record<string, string> = { fre: "fr", fra: "fr", fr: "fr", vf: "fr", vostfr: "fr", french: "fr", eng: "en", en: "en", english: "en", jpn: "ja", ja: "ja", jp: "ja", ara: "ar", ar: "ar", dut: "nl", nld: "nl", nl: "nl", ger: "de", deu: "de", de: "de", spa: "es", es: "es", ita: "it", it: "it" };
 const lang2 = (l: string) => LANG[l.toLowerCase()] ?? "";
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const names = new Intl.DisplayNames("fr", { type: "language" });
 // les codes « bibliographiques » de certains .mkv, inconnus du système
 const OLD: Record<string, string> = { chi: "zh", may: "ms", cze: "cs", gre: "el", per: "fa", rum: "ro", slo: "sk", ice: "is", alb: "sq", arm: "hy", geo: "ka", mac: "mk", bur: "my", baq: "eu", wel: "cy", tib: "bo", mao: "mi" };
@@ -46,7 +47,7 @@ const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], 
 type Mode = "direct" | "copy" | "h264";
 
 export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
-  const { settings, run } = useStore();
+  const { settings, run, toast } = useStore();
   const video = useRef<HTMLVideoElement>(null);
   const sid = useRef(crypto.randomUUID());
   const turn = useRef(0);
@@ -70,7 +71,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const [extra, setExtra] = useState<{ id: string; title: string }[]>([]);
   const [cues, setCues] = useState<Cue[]>([]);
   const [subBusy, setSubBusy] = useState(false);
-  const opensubTried = useRef(false);
+  const [seeking, setSeeking] = useState(false);
   const [delay, setDelay] = useState(0);
   const [subSize, setSubSize] = useStored("taille-st", 1);
   const [kept, setLook] = useStored<Partial<Look>>("allure-st", {});
@@ -114,6 +115,16 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     }
   }, [item.id, file.id]);
 
+  const online = async (lang: string, asked: boolean) => {
+    setSeeking(true);
+    // hors ligne, la recherche automatique reste muette
+    const p = await run(api.findSubtitle(item.id, file.id, lang, asked).catch((e: Error) => { if (!asked && /^Pas de réponse/.test(e.message)) return undefined; throw e; }));
+    setSeeking(false);
+    if (!p) { if (asked && p === null) toast("Aucun sous-titre sûr pour cette vidéo sur OpenSubtitles."); return; }
+    setExtra((x) => [...x.filter((y) => y.id !== p.id), { id: p.id, title: `${cap(names.of(lang)!)}, OpenSubtitles` }]);
+    setSub((s) => (asked ? p.id : s || p.id));
+  };
+
   useEffect(() => {
     let live = true;
     const hevc = document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L120.B0"') !== "";
@@ -128,11 +139,9 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
         const list = i.subs.filter((s) => s.text && lang2(s.lang) === wantSub);
         setSub((list.find((s) => !/forc/i.test(s.title)) ?? list[0])?.id ?? "");
       }
-      if (item.kind === "anime" && settings.openSubtitlesKey && !i.subs.some((s) => s.text && lang2(s.lang) === "fr") && !opensubTried.current) {
-        opensubTried.current = true;
-        setSubBusy(true);
-        void run(api.downloadFrenchSubtitle(item.id, file.id)).then((p) => { if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }).finally(() => setSubBusy(false));
-      }
+      // rien dans ma langue, ni en sous-titres ni en audio : on cherche en ligne, sans déranger si rien n'est trouvé
+      const dubbed = wantSub === "fr" && /(^|[^a-z])(vf|vff|vfq|vfi|truefrench|french)([^a-z]|$)/i.test(file.path.split("/").at(-1)!) && !/vost/i.test(file.path);
+      if (i.hasVideo && wantSub && settings.openSubtitlesKey && !dubbed && !i.audio.some((t) => lang2(t.lang) === wantSub) && !i.subs.some((t) => t.text && lang2(t.lang) === wantSub)) void online(wantSub, false);
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
       void load(i.direct && a === 0 ? "direct" : i.copyVideo ? "copy" : "h264", a, start);
@@ -258,6 +267,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
                 <button aria-pressed={!sub} onClick={() => setSub("")}>Aucun</button>
                 {subs.map((s) => <button key={s.id} disabled={!s.text} title={s.text ? "" : "Sous-titres en images : ouvre ce film avec une autre app pour les voir."} aria-pressed={sub === s.id} onClick={() => setSub(s.id)}>{s.name}{!s.text && " (images)"}</button>)}
                 <button onClick={async () => { const p = await run(api.pickSubtitle()); if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }}>Choisir un fichier…</button>
+                {settings.openSubtitlesKey && <button disabled={seeking} onClick={() => void online(lang2(settings.subLang) || "fr", true)}>{seeking ? "Recherche en ligne…" : "Chercher sur OpenSubtitles"}</button>}
               </>}
             </Pop>}
             <Pop icon={<Gauge size={18} />} label="Vitesse" on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
