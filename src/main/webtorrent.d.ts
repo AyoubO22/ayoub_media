@@ -14,7 +14,8 @@ declare module "webtorrent" {
     name: string;
     length: number;
     path: string;
-    createReadStream(options?: { start?: number; end?: number }): NodeJS.ReadableStream;
+    createReadStream(options?: { start?: number; end?: number }): AsyncIterable<Uint8Array>;
+    stream(options?: { start?: number; end?: number }): ReadableStream<Uint8Array>;
     select(): void;
   }
 }
