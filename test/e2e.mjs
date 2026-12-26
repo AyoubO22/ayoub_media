@@ -57,6 +57,7 @@ const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDE
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
 const place = (re, timeout = 15_000) => page.locator(".rb-pct", { hasText: re }).waitFor({ timeout });
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
+const openLocalVideo = () => page.locator(".hero .primary:not(.streaming-start)");
 
 try {
   await step("* accueil vide", async () => { await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
@@ -74,7 +75,7 @@ try {
   });
   await step("mp4 lu directement, sous-titre voisin en cp1252", async () => {
     await openSheet("Films", "La Traversée");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("lecture", async () => { const v = await vid(); return v.t > 1 && v.w === 640 && v.src.includes("/file/"); });
     await page.getByText("Été à la forêt").waitFor();
     await shot("03-video");
@@ -98,7 +99,7 @@ try {
   });
   await step("mkv HEVC 10 bits + AC3 : langue, sous-titres, saut", async () => {
     await openSheet("Films", "Orage Lointain");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("lecture", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0 && v.audio > 0 && v.src.includes("/stream/"); }, 25_000);
     await page.getByRole("button", { name: "Audio" }).click();
     await page.getByRole("button", { name: "Français" }).click();
@@ -113,7 +114,7 @@ try {
   });
   await step("série : reprise, épisode suivant, avancement", async () => {
     await openSheet("Séries", "Nuit Blanche");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("lecture en copie", async () => { const v = await vid(); return v.t > 0.5 && v.w > 0 && v.src.includes("copy=1"); });
     // images clés toutes les 5 s : un saut doit quand même tomber juste, sans réencodage
     for (const goal of [14, 9]) {
@@ -213,7 +214,7 @@ try {
   const scrubTo = async (name, from, to, during) => { const s = await page.getByRole("slider", { name }).boundingBox(), x = s.x + s.width / 2; await page.mouse.move(x, s.y + s.height * from); await page.mouse.down(); await page.mouse.move(x, s.y + s.height * to, { steps: 6 }); await during?.(); await page.mouse.up(); };
   await step("manga cbz : défilement, page par page de droite à gauche, reprise, tome suivant", async () => {
     await openSheet("Mangas", "Sora");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6 && (await page.locator(".pages.bande img").count()) >= 2);
     await pill("1 / 6"); await page.waitForTimeout(900); await shot("06-manga");
     await page.mouse.move(500, 400); await page.mouse.wheel(0, 1500);
@@ -226,7 +227,7 @@ try {
     await page.waitForTimeout(300); await shot("06-manga-double");
     await closeReader();
     await until("position", async () => (await item("Sora")).files[0].position?.value === 2);
-    await page.locator(".hero .primary", { hasText: "Reprendre" }).click();
+    await openLocalVideo().filter({ hasText: "Reprendre" }).click();
     await pill("2-3 / 6");
     await page.keyboard.press("End"); await pill("6 / 6"); await page.keyboard.press("ArrowLeft");
     await page.locator(".rb-title", { hasText: "Tome 2" }).waitFor(); await pill("1 / 6");
@@ -243,7 +244,7 @@ try {
   });
   await step("manga en pdf : défilement, aperçu, vignettes, planche double, trackpad, zoom, pochette", async () => {
     await openSheet("Mangas", "Mizu");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("page dessinée", async () => page.evaluate(() => document.querySelector(".mg-band img")?.naturalHeight > 800));
     await pill("1 / 18"); await page.waitForTimeout(800);
     await page.mouse.move(500, 400);
@@ -270,7 +271,7 @@ try {
   });
   await step("dossier d'images", async () => {
     await openSheet("Mangas", "Kaze");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await pill("1 / 6");
     await closeReader();
   });
@@ -298,7 +299,7 @@ try {
   const settle = async () => { let was = "", n = 0; await until("page posée", async () => { const now = await page.evaluate(() => { const b = document.querySelector(".book-scroll"); return `${b.scrollTop} ${b.scrollHeight} ${document.querySelector(".rb-pct").innerText}`; }); n = now === was ? n + 1 : 0; was = now; await page.waitForTimeout(80); return n >= 4; }); };
   await step("epub : sans script, défilement, sommaire, aperçu, recherche, apparence, reprise", async () => {
     await openSheet("Livres", "La Lande");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     const frame = () => page.frameLocator(".epub-box iframe").first();
     const pct = async () => parseInt(await page.locator(".rb-pct").innerText());
     await frame().getByText("Chapitre 1").waitFor();
@@ -328,7 +329,7 @@ try {
     const i = await until("position", async () => { const x = await item("La Lande & le Vent"); return x.files[0].position?.value > 50 && x; });
     assert.ok(!i.files[0].position.done && i.files[0].position.value < 100, `fini trop tôt : ${JSON.stringify(i.files[0].position)}`);
     assert.equal(i.creator, "Inès Roy");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await until("reprise", async () => (await pct()) > 50);
     await closeReader();
   });
@@ -348,7 +349,7 @@ try {
   await step("epub long : tout défile sans trou ni blocage, dans les deux sens, sauts et liens", async () => {
     const f = path.join(tmp, "Le Long Cours.epub"); await makeLongBook(f);
     await attach("Le Long Cours", f);
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     const title = () => page.locator(".rb-title > span:last-child").innerText();
     /** Ce qu'on voit : les lignes à l'écran, et la place du premier passage. */
     const view = () => page.evaluate(() => {
@@ -396,7 +397,7 @@ try {
     await first(/^La note du chapitre/);
     await until("place connue", async () => parseInt(await page.locator(".rb-pct").innerText()) > 50); await page.waitForTimeout(400);
     const kept = (await view()).out.find((x) => x.y > 50).t;
-    await closeReader(); await page.locator(".hero .primary").click();
+    await closeReader(); await openLocalVideo().click();
     const back = await until("reprise", async () => { const w = await view(); return w.out.length && w.out.some((x) => x.t === kept) && w; });
     assert.ok(Math.abs(back.out.findIndex((x) => x.t === kept)) <= 2, kept);
     await closeReader();
@@ -478,7 +479,7 @@ try {
     const dir = path.join(tmp, "Sommaire");
     await makeAudiobook(dir);
     await attach("Sommaire", path.join(dir, "Le Carnet.epub"));
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     const first = { 1: "Tous droits réservés", 2: "Madeleine ferma", 3: "couverte d'herbe", 4: "elle découvrit un carnet" };
     await page.frameLocator(".epub-box iframe").first().getByText("Tous droits").waitFor();
     // un Mac chargé : c'est là que les sauts et les redimensionnements se croisent
@@ -507,7 +508,7 @@ try {
     const f = path.join(tmp, "Petit Quai.epub");
     await makeOverlay(f);
     await attach("Petit Quai", f);
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await page.frameLocator(".epub-box iframe").first().getByText("Phrase 1 du quai 1").waitFor();
     await page.getByRole("button", { name: "Lire et écouter" }).click();
     await until("première phrase", async () => (await lit())?.text === "Phrase 1 du quai 1.");
@@ -677,7 +678,7 @@ try {
   await step("disque débranché puis déplacé", async () => {
     await rename(disk, `${disk}2`);
     await openSheet("Films", "Orage Lointain");
-    await page.locator(".hero .primary").click();
+    await openLocalVideo().click();
     await page.locator(".toast.bad").first().waitFor();
     await nav("Disques");
     await page.getByText("Débranché").waitFor();
