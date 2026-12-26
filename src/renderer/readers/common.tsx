@@ -3,10 +3,17 @@ import type { FilePosition, Item, MediaFile } from "../../shared/types.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 
-export interface ReaderProps { item: Item; file: MediaFile; onClose(): void; onNext?: () => void; }
+export interface ReaderProps {
+  item: Item;
+  file: MediaFile;
+  onClose(): void;
+  onNext?: () => void;
+  remoteUrl?: string;
+  remoteSubtitle?: string;
+}
 
 /** Enregistre la position : au plus toutes les `every` ms, et toujours en quittant. */
-export function usePosition(item: Item, file: MediaFile, every: number, count?: "readTime") {
+export function usePosition(item: Item, file: MediaFile, every: number, count?: "readTime", disabled = false) {
   const touch = useTime(item.id, count);
   const { run } = useStore();
   const st = useRef({ last: 0, pending: null as Omit<FilePosition, "at"> | null, timer: 0 });
@@ -24,6 +31,7 @@ export function usePosition(item: Item, file: MediaFile, every: number, count?: 
     return () => { window.removeEventListener("beforeunload", flush); flush(); };
   }, []);
   const save = (p: Omit<FilePosition, "at">) => {
+    if (disabled) return;
     touch();
     st.current.pending = p;
     if (!st.current.timer) st.current.timer = window.setTimeout(flush, Math.max(0, st.current.last + every - Date.now()));

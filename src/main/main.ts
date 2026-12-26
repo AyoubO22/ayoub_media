@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, ne
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,7 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
 import { whereToWatch } from "./watch.ts";
-import { downloadWithAniCli } from "./anime.ts";
+import { streamWithAniCli } from "./anime.ts";
 import { findSubtitle } from "./opensubtitles.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
@@ -71,6 +72,7 @@ async function saveSettings(patch: Partial<Settings>) {
 // ---------- état ----------
 let lib: Library;
 let win: BrowserWindow | null = null;
+const remoteStreams = new Map<string, { url: string; subtitle?: string }>();
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
 async function openLibrary() {
@@ -422,11 +424,12 @@ const api = {
     const file = fileId ? item.files.find((f) => f.id === fileId) : nextFile(item);
     if (!settings.openSubtitlesKey) throw new Error("Ajoute ta clé API OpenSubtitles dans les Réglages pour les sous-titres français.");
     const episode = file?.episode ?? (item.progress ? item.progress + 1 : undefined);
-    const downloaded = await downloadWithAniCli(item.title, episode, cacheDir());
-    const updated = await lib.addFiles(id, [{ path: downloaded, label: episode ? `Épisode ${episode}` : path.basename(downloaded), season: file?.season, episode }]);
-    const added = updated.files.find((f) => f.path === downloaded);
-    if (!added) throw new Error("L'épisode téléchargé n'a pas pu être ajouté à la fiche.");
-    return { item: id, file: added.id };
+    const resolved = await streamWithAniCli(item.title, episode);
+    const token = randomUUID();
+    remoteStreams.set(token, { url: resolved.video, subtitle: resolved.subtitle });
+    // Le fichier existant sert uniquement de contexte pour le lecteur et le suivi de position.
+    // Si la fiche n'en a pas, le renderer crée un fichier de session éphémère.
+    return { item: id, file: file?.id, episode, url: `app://local/remote/${token}`, subtitle: resolved.subtitle };
   },
   /** Cherche un sous-titre sur OpenSubtitles ; `again` oublie un échec récent. */
   async findSubtitle(id: string, fileId: string, lang: string, again?: boolean) {
@@ -520,6 +523,12 @@ const api = {
   },
   stopStream: (sid: string) => ff.stopStream(sid),
   async subtitle(id: string, fileId: string, subId: string) { return ff.subtitles(await filePath(id, fileId), subId, cacheDir()); },
+  async remoteSubtitle(url: string) {
+    if (!/^https?:\/\//i.test(url)) throw new Error("Adresse de sous-titres refusée.");
+    const r = await net.fetch(url, { headers: { Referer: "https://miruro.cx/" } });
+    if (!r.ok) throw new Error(`Sous-titres indisponibles (${r.status}).`);
+    return r.text();
+  },
   async pickSubtitle() {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Sous-titres", extensions: ["srt", "ass", "ssa", "vtt"] }] });
     return p ? { id: `f${p}`, title: path.basename(p) } : null;
@@ -605,6 +614,15 @@ async function handle(req: Request): Promise<Response> {
           copyAudio: p.audio[audio]?.codec === "aac", mac: process.platform === "darwin",
         });
         return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
+      }
+      case "remote": {
+        const source = remoteStreams.get(parts[1]);
+        if (!source) return new Response("Flux expiré.", { status: 404 });
+        const headers = new Headers(req.headers);
+        headers.set("Referer", "https://miruro.cx/");
+        headers.set("Origin", "https://miruro.cx");
+        const r = await net.fetch(source.url, { method: req.method, headers });
+        return r;
       }
       default: {
         const file = path.join(ui, path.normalize(`/${parts.join("/") || "index.html"}`));

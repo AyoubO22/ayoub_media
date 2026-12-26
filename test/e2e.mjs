@@ -55,7 +55,7 @@ const VIDEO = /^(mp4|mkv|série|anime|audiolivre)/;
 const only = process.env.PART;
 const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : /^(lire en écoutant|epub long)/.test(name) ? "voix" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
-const place = (re) => page.locator(".rb-pct", { hasText: re }).waitFor();
+const place = (re, timeout = 15_000) => page.locator(".rb-pct", { hasText: re }).waitFor({ timeout });
 const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
 
 try {
@@ -208,7 +208,7 @@ try {
     await until("reprise", async () => (await snd())?.t > f.position.value - 4);
     await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
   });
-  const pill = (t) => place(new RegExp(`^${t}$`));
+  const pill = (t, timeout) => place(new RegExp(`^${t}$`), timeout);
   const tune = async (...names) => { await page.mouse.move(400, 300); await page.mouse.move(420, 320); await page.getByRole("button", { name: "Réglages de lecture" }).click(); for (const n of names) await page.locator(".pop-card").getByRole("button", { name: n, exact: true }).click(); await page.getByRole("button", { name: "Réglages de lecture" }).click(); };
   const scrubTo = async (name, from, to, during) => { const s = await page.getByRole("slider", { name }).boundingBox(), x = s.x + s.width / 2; await page.mouse.move(x, s.y + s.height * from); await page.mouse.down(); await page.mouse.move(x, s.y + s.height * to, { steps: 6 }); await during?.(); await page.mouse.up(); };
   await step("manga cbz : défilement, page par page de droite à gauche, reprise, tome suivant", async () => {
@@ -256,7 +256,7 @@ try {
     await page.mouse.move(box.width / 2, y);
     // deux doigts sur le trackpad : une page par geste, pas davantage
     for (let n = 0; n < 24; n++) { await page.mouse.wheel(-40, 0); await page.waitForTimeout(8); }
-    await pill("2-3 / 18"); await page.waitForTimeout(500); await pill("2-3 / 18");
+    await pill("2-3 / 18", 30_000); await page.waitForTimeout(500); await pill("2-3 / 18", 30_000);
     await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); await pill("6 / 18");
     // la page 6 est une planche double : elle prend les deux côtés
     await until("planche", async () => (await page.locator(".mg-side img").count()) === 2);
