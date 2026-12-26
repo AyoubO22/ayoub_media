@@ -46,7 +46,7 @@ const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", b
 const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
 type Mode = "direct" | "copy" | "h264";
 
-export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle }: ReaderProps) {
+export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle, remoteReferer, remoteOrigin }: ReaderProps) {
   const { settings, run, toast } = useStore();
   const video = useRef<HTMLVideoElement>(null);
   const sid = useRef(crypto.randomUUID());
@@ -142,7 +142,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       const subtitleUrl = remoteSubtitle;
       if (subtitleUrl) {
         setSubBusy(true);
-        void run(api.remoteSubtitle(subtitleUrl)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
+        void run(api.remoteSubtitle(subtitleUrl, remoteReferer, remoteOrigin)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
       }
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;

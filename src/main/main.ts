@@ -428,7 +428,7 @@ const api = {
     remoteStreams.set(token, { url: resolved.video, referer: resolved.referer, origin: resolved.origin, audio: resolved.audio, subtitle: resolved.subtitle });
     // Le fichier existant sert uniquement de contexte pour le lecteur et le suivi de position.
     // Si la fiche n'en a pas, le renderer crée un fichier de session éphémère.
-    return { item: id, file: file?.id, episode, url: `app://local/remote/${token}`, subtitle: resolved.subtitle };
+    return { item: id, file: file?.id, episode, url: `app://local/remote/${token}`, subtitle: resolved.subtitle, referer: resolved.referer, origin: resolved.origin };
   },
   /** Cherche un sous-titre sur OpenSubtitles ; `again` oublie un échec récent. */
   async findSubtitle(id: string, fileId: string, lang: string, again?: boolean) {
@@ -522,9 +522,12 @@ const api = {
   },
   stopStream: (sid: string) => ff.stopStream(sid),
   async subtitle(id: string, fileId: string, subId: string) { return ff.subtitles(await filePath(id, fileId), subId, cacheDir()); },
-  async remoteSubtitle(url: string) {
+  async remoteSubtitle(url: string, referer?: string, origin?: string) {
     if (!/^https?:\/\//i.test(url)) throw new Error("Adresse de sous-titres refusée.");
-    const r = await net.fetch(url, { headers: { Referer: "https://miruro.cx/" } });
+    const headers: Record<string, string> = {};
+    if (referer && /^https?:\/\//i.test(referer)) headers.Referer = referer;
+    if (origin && /^https?:\/\//i.test(origin)) headers.Origin = origin;
+    const r = await net.fetch(url, { headers });
     if (!r.ok) throw new Error(`Sous-titres indisponibles (${r.status}).`);
     return r.text();
   },
