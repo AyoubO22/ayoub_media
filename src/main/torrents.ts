@@ -14,8 +14,9 @@ export class TorrentEngine {
   private readonly sessions = new Map<string, TorrentSession>();
 
   async open(id: string, sources: string[] = [], fileIdx?: number, path?: string): Promise<TorrentSession> {
-    const magnet = new URLSearchParams();
-    const trackers = sources.filter((s) => /^dht:|^udp:|^http/i.test(s));
+    // Torrentio prefixe ses trackers par « tracker: » dans le protocole Stremio.
+    // Le préfixe décrit la source mais ne fait pas partie de l'URL magnet.
+    const trackers = sources.map((s) => s.replace(/^tracker:/i, "")).filter((s) => /^(udp|https?|wss?):\/\//i.test(s));
     const encoded = [`magnet:?xt=urn:btih:${id}`, ...trackers.map((s) => `tr=${encodeURIComponent(s)}`)].join("&");
     const torrent = this.client.add(encoded, path ? { path } : undefined);
     await new Promise<void>((resolve, reject) => {
