@@ -72,7 +72,7 @@ async function saveSettings(patch: Partial<Settings>) {
 // ---------- état ----------
 let lib: Library;
 let win: BrowserWindow | null = null;
-const remoteStreams = new Map<string, { url: string; subtitle?: string }>();
+const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string }>();
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
 async function openLibrary() {
@@ -422,11 +422,10 @@ const api = {
     const item = lib.get(id);
     if (item.kind !== "anime") throw new Error("ani-cli est réservé aux fiches anime.");
     const file = fileId ? item.files.find((f) => f.id === fileId) : nextFile(item);
-    if (!settings.openSubtitlesKey) throw new Error("Ajoute ta clé API OpenSubtitles dans les Réglages pour les sous-titres français.");
     const episode = file?.episode ?? (item.progress ? item.progress + 1 : undefined);
     const resolved = await streamWithAniCli(item.title, episode);
     const token = randomUUID();
-    remoteStreams.set(token, { url: resolved.video, subtitle: resolved.subtitle });
+    remoteStreams.set(token, { url: resolved.video, referer: resolved.referer, origin: resolved.origin, audio: resolved.audio, subtitle: resolved.subtitle });
     // Le fichier existant sert uniquement de contexte pour le lecteur et le suivi de position.
     // Si la fiche n'en a pas, le renderer crée un fichier de session éphémère.
     return { item: id, file: file?.id, episode, url: `app://local/remote/${token}`, subtitle: resolved.subtitle };
@@ -618,10 +617,30 @@ async function handle(req: Request): Promise<Response> {
       case "remote": {
         const source = remoteStreams.get(parts[1]);
         if (!source) return new Response("Flux expiré.", { status: 404 });
+        const target = url.searchParams.get("source") ?? source.url;
+        let targetUrl: URL;
+        try { targetUrl = new URL(target); } catch { return new Response("Adresse de flux invalide.", { status: 400 }); }
+        if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") return new Response("Adresse de flux refusée.", { status: 400 });
         const headers = new Headers(req.headers);
-        headers.set("Referer", "https://miruro.cx/");
-        headers.set("Origin", "https://miruro.cx");
-        const r = await net.fetch(source.url, { method: req.method, headers });
+        headers.delete("host");
+        if (source.referer) headers.set("Referer", source.referer);
+        if (source.origin) headers.set("Origin", source.origin);
+        const r = await net.fetch(targetUrl.href, { method: req.method, headers });
+        if (!r.ok) return new Response(`Le serveur vidéo a répondu ${r.status}.`, { status: r.status, headers: { "Cache-Control": "no-store" } });
+        const type = r.headers.get("content-type") ?? "";
+        if (/mpegurl/i.test(type) || /\.m3u8(?:$|\?)/i.test(targetUrl.href)) {
+          const manifest = await r.text();
+          const base = new URL(r.url || targetUrl.href);
+          const local = (ref: string) => {
+            try {
+              const next = new URL(ref, base);
+              if (next.protocol !== "https:" && next.protocol !== "http:") return ref;
+              return `app://local/remote/${parts[1]}?source=${encodeURIComponent(next.href)}`;
+            } catch { return ref; }
+          };
+          const rewritten = manifest.replace(/URI="([^"]+)"/g, (_all, ref: string) => `URI="${local(ref)}"`).split(/\r?\n/).map((line) => line && !line.startsWith("#") ? local(line) : line).join("\n");
+          return new Response(rewritten, { headers: { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" } });
+        }
         return r;
       }
       default: {

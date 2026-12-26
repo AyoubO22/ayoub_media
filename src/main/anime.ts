@@ -83,5 +83,18 @@ export async function streamWithAniCli(title: string, episode: number | undefine
   const video = clean.match(/Selected link:\s*\n([^\s]+(?:\n[^\s]+)*)/i)?.[1]?.trim().split(/\s/)[0];
   const subtitle = clean.match(/Subtitles:\s*\n([^\s]+)/i)?.[1]?.trim();
   if (!video || !/^https?:\/\//i.test(video)) throw new Error("ani-cli n'a pas fourni de lien vidéo pour cet épisode.");
-  return { video, subtitle: subtitle && /^https?:\/\//i.test(subtitle) ? subtitle : undefined };
+  // ani-cli v5 ajoute le référent et l'origine du serveur sur la ligne de lien.
+  // Les navigateurs seuls ne peuvent pas lire ces URLs : la passerelle doit les renvoyer.
+  const links = clean.match(/All links:\s*\n([\s\S]*?)\nSelected link:/i)?.[1] ?? "";
+  const selected = links.split(/\r?\n/).find((line) => line.includes(video))?.split("|").slice(1) ?? [];
+  const referer = selected[0]?.trim();
+  const origin = selected[1]?.trim();
+  const audio = selected[3]?.trim();
+  return {
+    video,
+    referer: referer && /^https?:\/\//i.test(referer) ? referer : undefined,
+    origin: origin && /^https?:\/\//i.test(origin) ? origin : undefined,
+    audio: audio && /^https?:\/\//i.test(audio) ? audio : undefined,
+    subtitle: subtitle && /^https?:\/\//i.test(subtitle) ? subtitle : undefined,
+  };
 }
