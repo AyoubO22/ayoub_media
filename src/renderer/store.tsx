@@ -14,7 +14,7 @@ interface Store {
   enrich: { done: number; total: number; title: string } | null;
   view: View; go(v: View): void; query: string; setQuery(q: string): void;
   openId: string | null; open(id: string | null): void;
-  playing: { item: string; file: string; remoteUrl?: string; remoteSubtitle?: string; remoteFile?: Item["files"][number] } | null; play(p: { item: string; file?: string; remoteUrl?: string; remoteSubtitle?: string; remoteFile?: Item["files"][number] } | null): void;
+  playing: { item: string; file: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number] } | null; play(p: { item: string; file?: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number] } | null): void;
   listening: { item: string; file: string; at?: number } | null; listen(p: { item: string; file: string; at?: number } | null): void;
   /** analyse vocale en cours */
   voice: { item: string; state: SyncState } | null;

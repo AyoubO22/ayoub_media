@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Hls from "hls.js";
 import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings2, SkipForward, Volume2, VolumeX } from "lucide-react";
 import type { Track, VideoInfo } from "../../shared/types.ts";
 import { api, fileUrl } from "../api.ts";
@@ -46,9 +47,10 @@ const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", b
 const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
 type Mode = "direct" | "copy" | "h264";
 
-export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle }: ReaderProps) {
+export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle, remoteReferer, remoteOrigin, remoteHls }: ReaderProps) {
   const { settings, run, toast } = useStore();
   const video = useRef<HTMLVideoElement>(null);
+  const hls = useRef<Hls | null>(null);
   const sid = useRef(crypto.randomUUID());
   const turn = useRef(0);
   const seekTimer = useRef(0);
@@ -92,9 +94,39 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       if (remoteUrl) {
         offsetRef.current = 0;
         setOffset(0);
-        v.src = remoteUrl;
-        if (t > 0) v.currentTime = t;
         setTarget(null);
+        hls.current?.destroy();
+        hls.current = null;
+        if (remoteHls && Hls.isSupported()) {
+          const player = new Hls({ enableWorker: true });
+          hls.current = player;
+          await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const timeout = window.setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              reject(new Error("Le flux HLS met trop de temps à répondre."));
+            }, 20_000);
+            const finish = (error?: Error) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timeout);
+              if (error) reject(error);
+              else resolve();
+            };
+            player.on(Hls.Events.MEDIA_ATTACHED, () => player.loadSource(remoteUrl));
+            player.on(Hls.Events.MANIFEST_PARSED, () => finish());
+            player.on(Hls.Events.ERROR, (_event, data) => {
+              if (data.fatal) finish(new Error(`Flux HLS indisponible (${data.details}).`));
+            });
+            player.attachMedia(v);
+          });
+        } else if (remoteHls && !v.canPlayType("application/vnd.apple.mpegurl")) {
+          throw new Error("Ce flux HLS n'est pas pris en charge par ce lecteur.");
+        } else {
+          v.src = remoteUrl;
+        }
+        if (t > 0) v.currentTime = t;
         await v.play();
         return;
       }
@@ -122,7 +154,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       if (me === turn.current) setTarget(null);
       if (me === turn.current && (e as Error).name !== "AbortError" && !v.error) setError((e as Error).message);
     }
-  }, [item.id, file.id, remoteUrl]);
+  }, [item.id, file.id, remoteUrl, remoteHls]);
 
   const online = async (lang: string, asked: boolean) => {
     setSeeking(true);
@@ -142,12 +174,12 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       const subtitleUrl = remoteSubtitle;
       if (subtitleUrl) {
         setSubBusy(true);
-        void run(api.remoteSubtitle(subtitleUrl)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
+        void run(api.remoteSubtitle(subtitleUrl, remoteReferer, remoteOrigin)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
       }
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
       void load("direct", 0, start);
-      return () => { live = false; turn.current++; if (video.current) { video.current.removeAttribute("src"); video.current.load(); } };
+      return () => { live = false; turn.current++; hls.current?.destroy(); hls.current = null; if (video.current) { video.current.removeAttribute("src"); video.current.load(); } };
     }
     const hevc = document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L120.B0"') !== "";
     api.videoInfo(item.id, file.id, hevc).then((i) => {

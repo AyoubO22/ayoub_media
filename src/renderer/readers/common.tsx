@@ -10,6 +10,9 @@ export interface ReaderProps {
   onNext?: () => void;
   remoteUrl?: string;
   remoteSubtitle?: string;
+  remoteReferer?: string;
+  remoteOrigin?: string;
+  remoteHls?: boolean;
 }
 
 /** Enregistre la position : au plus toutes les `every` ms, et toujours en quittant. */

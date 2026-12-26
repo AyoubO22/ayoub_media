@@ -89,9 +89,11 @@ export async function streamWithAniCli(title: string, episode: number | undefine
   const selected = links.split(/\r?\n/).find((line) => line.includes(video))?.split("|").slice(1) ?? [];
   const referer = selected[0]?.trim();
   const origin = selected[1]?.trim();
+  const hls = selected[2]?.trim() === "1" || /\.m3u8(?:$|[?#])/i.test(video);
   const audio = selected[3]?.trim();
   return {
     video,
+    hls,
     referer: referer && /^https?:\/\//i.test(referer) ? referer : undefined,
     origin: origin && /^https?:\/\//i.test(origin) ? origin : undefined,
     audio: audio && /^https?:\/\//i.test(audio) ? audio : undefined,
