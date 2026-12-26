@@ -1,7 +1,8 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart3, BookOpen, CalendarDays, Clapperboard, Gamepad2, HardDrive, House, LibraryBig, Plus, Search, Settings as Gear, Sparkles, Tv } from "lucide-react";
+import { BarChart3, BookOpen, CalendarDays, Clapperboard, Swords, Gamepad2, HardDrive, House, LibraryBig, Plus, Search, Settings as Gear, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
+import { importText } from "./ui.tsx";
 import { justOut } from "../shared/episodes.ts";
 import { StoreProvider, useStore, type View } from "./store.tsx";
 import { Home } from "./views/Home.tsx";
@@ -20,7 +21,7 @@ import { MangaReader } from "./readers/Manga.tsx";
 const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
 const EpubReader = lazy(() => import("./readers/Epub.tsx"));
 
-const ICONS = { film: Clapperboard, serie: Tv, anime: Sparkles, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2 };
+const ICONS = { film: Clapperboard, serie: Tv, anime: Swords, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2 };
 
 /** Un travail en cours : un anneau qui se remplit. */
 const Work = ({ text, title, part }: { text: string; title: string; part: number }) => <div className="work" role="status" title={`${title}, ${Math.floor(part * 100)} %`}><span style={{ "--part": part } as React.CSSProperties} /><small>{text}</small><span className="sr">{title}</span></div>;
@@ -86,7 +87,6 @@ class Guard extends Component<{ onError(): void; children: ReactNode }, { failed
 }
 
 /** Fichiers lâchés depuis le Finder : sur la fiche ouverte, ou dans la bibliothèque. */
-const importText = (r: { source: string; added: number; updated: number; skipped: number }) => `${r.source} : ${r.added} ajoutées${r.updated ? `, ${r.updated} mises à jour` : ""}${r.skipped ? `, ${r.skipped} déjà là` : ""}.`;
 function DropZone() {
   const { openId, byId, view, run, toast, playing } = useStore();
   const [on, setOn] = useState(false);

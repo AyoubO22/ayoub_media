@@ -6,6 +6,7 @@ import { useStore } from "../store.tsx";
 import { Card, Cover, Head, Line, Tile, progressOf } from "../ui.tsx";
 import { News } from "./Episodes.tsx";
 import { matches } from "./Shelf.tsx";
+import { showPane } from "./Prefs.tsx";
 
 const lastUse = (i: Item) => i.files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), "") || i.updatedAt;
 
@@ -23,12 +24,12 @@ export function Home() {
   }
   if (!items.length) return (
     <div className="empty">
-      <h1>Tout ce que tu regardes, lis et joues</h1>
-      <p>Une seule étagère pour tes films, séries, anime, mangas, livres et jeux. Tes notes restent sur ton Mac, dans des fichiers à toi.</p>
+      <h1>Commence ta bibliothèque</h1>
+      <p>Films, séries, anime, mangas, livres et jeux, avec tes notes et tes fichiers.</p>
       <div className="starts">
         <button onClick={() => add("film")}><Search size={22} /><b>Chercher une œuvre</b><span>Titre, pochette et résumé se remplissent seuls.</span></button>
         <button onClick={() => go("disques")}><HardDrive size={22} /><b>Brancher un disque</b><span>L'app retrouve tes vidéos, mangas et livres.</span></button>
-        <button onClick={() => go("reglages")}><FileDown size={22} /><b>Importer un historique</b><span>Goodreads, Letterboxd, MyAnimeList, Steam, CSV.</span></button>
+        <button onClick={() => { showPane("comptes"); go("reglages"); }}><FileDown size={22} /><b>Importer un historique</b><span>Goodreads, Letterboxd, MyAnimeList, Steam, CSV.</span></button>
       </div>
     </div>
   );
@@ -44,11 +45,11 @@ export function Home() {
     <div className="duo home">
       <section className="pane left" aria-label="Aujourd'hui">
         <header className="head date"><h1><span>{now.toLocaleDateString("fr", { weekday: "long" })}</span> {now.toLocaleDateString("fr", { day: "numeric", month: "long" })}</h1>
-          <p>{wait ? <>{wait} en cours<span className="pile" aria-hidden="true">{current.slice(0, 4).map((i) => <Tile key={i.id} item={i} size={24} />)}</span></> : "Rien en cours. Choisis quelque chose à commencer."}</p></header>
+          <p>{wait ? `${wait} en cours` : "Rien en cours"}</p></header>
         <div className="quick">
           <button onClick={() => add("film")}><span><Plus size={20} /></span>Ajouter</button>
           <button onClick={() => go("disques")}><span><HardDrive size={19} /></span>Disque</button>
-          <button onClick={() => go("reglages")}><span><FileDown size={19} /></span>Importer</button>
+          <button onClick={() => { showPane("comptes"); go("reglages"); }}><span><FileDown size={19} /></span>Importer</button>
           <button disabled={!wish.length} title="Une œuvre au hasard dans tes envies" onClick={() => open(wish[Math.floor(Math.random() * wish.length)].id)}><span><Shuffle size={19} /></span>Au hasard</button>
         </div>
         <News />

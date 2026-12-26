@@ -28,7 +28,7 @@ export function Episodes({ item }: { item: Item }) {
   const s = schedule(item);
   const check = async () => { setBusy(true); await run(api.episodesCheck(item.id)); setBusy(false); };
   const refresh = <button className="icon" disabled={busy} aria-label="Vérifier les sorties" title="Vérifier les sorties" onClick={() => void check()}><RefreshCw size={15} /></button>;
-  if (!s?.eps.length && !s?.sequel) return <section className="eps"><div className="ep-now"><h2>Épisodes</h2>{refresh}</div><p>{busy ? "Recherche du calendrier…" : "Pas de calendrier d'épisodes pour cette fiche. Tu peux noter ton avancement plus haut."}</p></section>;
+  if (!s?.eps.length && !s?.sequel) return <section className="eps"><div className="ep-now"><h2>Épisodes</h2>{refresh}</div><p>{busy ? "Recherche du calendrier…" : "Pas de calendrier pour cette fiche."}</p></section>;
   const now = Date.now();
   const f = follow(item, s, now);
   const set = (n: number) => void run(api.seen(item.id, n));
@@ -40,7 +40,7 @@ export function Episodes({ item }: { item: Item }) {
       <div className="ep-now"><h2>Épisodes</h2>{refresh}</div>
       {s.eps.length > 0 && <>
         <div className="ep-now">
-          {f.next && out(f.next, now) ? <><span><small>À voir</small><b>{full(f.next, s)}</b></span><button className="primary" onClick={() => set(f.seen + 1)}><Check size={16} /> Vu</button></>
+          {f.next && out(f.next, now) ? <><span><small>À voir</small><b>{full(f.next, s)}</b></span><button onClick={() => set(f.seen + 1)}><Check size={16} /> Vu</button></>
             : <b>{s.ended ? "Tout est vu." : "Tu es à jour."}</b>}
         </div>
         <p>{[f.behind > 1 && `${plural(f.behind, "épisode", "épisodes")} à rattraper`, f.coming ? `${full(f.coming, s)} sort ${when(f.coming.t!)}` : s.ended ? "diffusion terminée" : "prochaine sortie pas encore datée"].filter(Boolean).join(". ").replace(/^./, (c) => c.toUpperCase())}.</p>

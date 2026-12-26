@@ -663,7 +663,7 @@ export function CoverFlow({
 						<path d="m10 6 6 6-6 6" />
 					</svg>
 				</button>
-				<button
+				{item?.details?.length ? <button
 					type="button"
 					className={showInfo ? "cf-btn cf-btn-on" : "cf-btn"}
 					onClick={() => setShowInfo((open) => !open)}
@@ -674,7 +674,7 @@ export function CoverFlow({
 						<circle cx="12" cy="12" r="9" />
 						<path d="M12 11v5m0-9v.4" />
 					</svg>
-				</button>
+				</button> : null}
 				{toolbarEnd}
 			</div>
 

@@ -53,6 +53,7 @@ const vid = () => page.evaluate(() => { const v = document.querySelector("video"
 // quatre parts indépendantes, à lancer en parallèle : PART=video, PART=voix, PART=lecteurs et PART=reste
 const VIDEO = /^(mp4|mkv|série|anime|audiolivre)/;
 const only = process.env.PART;
+const volet = async (n) => { await nav("Réglages"); await page.locator(".volets").getByRole("button", { name: n, exact: true }).click(); };
 const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : /^(lire en écoutant|epub long)/.test(name) ? "voix" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
 const place = (re, timeout = 15_000) => page.locator(".rb-pct", { hasText: re }).waitFor({ timeout });
@@ -60,7 +61,7 @@ const closeReader = async () => { await page.mouse.move(300, 300); await page.mo
 const openLocalVideo = () => page.locator(".hero .primary:not(.streaming-start)");
 
 try {
-  await step("* accueil vide", async () => { await page.getByText("Tout ce que tu regardes").waitFor(); await shot("01-vide"); });
+  await step("* accueil vide", async () => { await page.getByText("Commence ta bibliothèque").waitFor(); await shot("01-vide"); });
   await step("* analyse du disque", async () => {
     await nav("Disques");
     await pick(disk);
@@ -148,7 +149,7 @@ try {
         return new Response("1\n00:00:00,000 --> 00:09:00,000\nTrouvé en ligne\n");
       };
     });
-    await nav("Réglages"); await page.getByLabel("Clé API OpenSubtitles").fill("cle"); await page.getByLabel("Clé API OpenSubtitles").blur();
+    await volet("En ligne"); await page.getByLabel("Clé API OpenSubtitles", { exact: true }).fill("cle"); await page.getByLabel("Clé API OpenSubtitles", { exact: true }).blur();
     const asked = () => app.evaluate(() => globalThis.os.length);
     await openSheet("Anime", "Hoshi"); await page.getByRole("button", { name: /^(Ouvrir|Reprendre|Lire|Revoir)/ }).first().click();
     await page.getByText("Trouvé en ligne").waitFor(); const n = await asked(); assert.equal(n, 3);
@@ -524,9 +525,9 @@ try {
     const b = await s.boundingBox();
     await s.click({ position: { x: b.width * 0.88, y: b.height / 2 } });
     await page.getByRole("textbox", { name: "Mon avis" }).fill("Superbe, **vraiment**.\n\n- la mer\n- le son <img src=x onerror=window.PWNED=2>");
-    await page.getByRole("button", { name: "Lire", exact: true }).click();
+    await page.getByRole("textbox", { name: "Mon avis" }).blur();
     await page.locator(".md strong").waitFor();
-    await page.locator(".panel .chips").getByRole("button", { name: "Vu" }).click();
+    await page.locator(".panel .statut").getByRole("button", { name: "Vu" }).click();
     await page.getByRole("button", { name: "Favori", exact: true }).click();
     await page.locator(".panel .details").getByRole("button").click();
     await page.getByLabel("Étiquettes").fill("mer, avec Lina"); await shot("14-fiche-details");
@@ -556,8 +557,7 @@ try {
   await step("import csv en double sans doublon", async () => {
     await writeFile(path.join(tmp, "l.csv"), "Titre;Type;Note;Statut;Fini le\nCeleste;Jeu;5;fini;12/03/2025\nLa Traversée;Film;1;vu;\nAkira;Manga;4,5;lu;2025-06-01\n");
     await pick(path.join(tmp, "l.csv"));
-    await nav("Réglages");
-    await shot("09-reglages");
+    for (const [k, v] of ["Général", "En ligne", "Catalogues", "Fichiers", "Comptes"].entries()) { await volet(v); await page.waitForTimeout(150); await shot(`09-reglages-${k}`); }
     for (let n = 0; n < 2; n++) { await page.getByRole("button", { name: "Choisir un fichier" }).click(); await until("importé", async () => await item("Akira")); await page.waitForTimeout(500); }
     const all = await items();
     assert.equal(all.length, 11);
@@ -598,7 +598,7 @@ try {
     const clash = await page.locator(".bubble").evaluateAll((l) => l.map((b) => b.getBoundingClientRect()).some((a, i, all) => all.slice(i + 1).some((b) => Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2 - 1)));
     assert.equal(clash, false, "des bulles se chevauchent");
     await page.locator(".bubble", { hasText: "Mangas" }).click(); await page.locator("h1", { hasText: /mangas?$/ }).waitFor();
-    await nav("Réglages"); const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--h4").trim()), red = await ink();
+    await volet("Général"); const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--h4").trim()), red = await ink();
     await page.getByRole("button", { name: "Bleu", exact: true }).click(); assert.notEqual(await ink(), red);
     assert.equal(await page.evaluate(() => localStorage.getItem("palette")), "bleu"); await page.getByRole("button", { name: "Rouge", exact: true }).click();
   });
@@ -622,7 +622,7 @@ try {
     await until("retirée", async () => { const l = await seen(); return l.length === 1 && l[0].v === "visible"; });
   });
   await step("playstation : connexion, jeux, platine, fiche supprimée", async () => {
-    await nav("Réglages");
+    await volet("Comptes");
     await page.getByRole("button", { name: "Se connecter à PlayStation" }).click();
     const sony = await until("fenêtre de Sony", async () => app.windows().find((w) => w.url().includes("/oauth/authorize")));
     await sony.getByRole("link", { name: "Continuer" }).click().catch(() => {}); // la fenêtre se ferme pendant le clic
@@ -633,7 +633,7 @@ try {
     const g = await item("Lune Noire");
     assert.deepEqual([g.status, g.progress, g.platform, g.trophies, g.finishedAt], ["termine", 42.5, "PlayStation 5", { earned: 31, total: 40, platinum: true }, "2026-02-03"]);
     await openSheet("Jeux", "Lune Noire"); await page.locator(".won .platine").waitFor(); await page.waitForTimeout(500); await shot("18-platine"); await page.keyboard.press("Escape");
-    await nav("Jeux"); await page.getByRole("button", { name: "Platine 1", exact: true }).click(); await page.getByRole("button", { name: "Grille" }).click();
+    await nav("Jeux"); await page.getByRole("button", { name: "Platine", exact: true }).click(); await page.getByRole("button", { name: "Grille" }).click();
     await until("un platine", async () => (await page.locator(".card").count()) === 1 && (await page.locator(".card-platine").count()) === 1); await shot("18-filtre");
     await page.getByRole("button", { name: "Tout", exact: false }).first().click();
     const old = (await item("Petit Navire")).id;
@@ -646,7 +646,7 @@ try {
     await page.getByRole("button", { name: "Cover Flow" }).click();
   });
   await step("mises à jour : réglages et bouton", async () => {
-    await nav("Réglages"); await page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded();
+    await volet("Fichiers"); await page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("event", "update", { current: "1.0.1", step: "prete", version: "1.0.2" }));
     await page.locator(".maj").waitFor(); await page.getByRole("button", { name: "Redémarrer et installer" }).waitFor();
     await page.getByText("Version 1.0.2 prête").waitFor(); await page.waitForTimeout(600); await shot("17-reglages-maj");
@@ -722,7 +722,7 @@ try {
     await page.locator(".news", { hasText: "3 épisodes, le dernier" }).waitFor();
     await page.locator(".news", { hasText: "Suite en cours de diffusion" }).waitFor();
     await page.locator(".news", { hasText: "S2 É4" }).waitFor();
-    await page.locator(".toast", { hasText: "Les Quais : S2 É3 : Titre 2.3 est sorti" }).waitFor();
+    await page.locator(".toast", { hasText: "Les Quais, S2 É3 : Titre 2.3 est sorti" }).waitFor();
     await shot("15-nouveaux-episodes");
     await openSheet("Séries", "Les Quais");
     const eps1 = page.locator(".eps");
@@ -747,7 +747,7 @@ try {
       const vrai = net.fetch.bind(net);
       net.fetch = async (u, i) => (String(i?.body ?? "").includes("externalLinks") ? new Response(JSON.stringify({ data: { Media: { externalLinks: [{ site: "Netflix", url: "https://example.com/serie", type: "STREAMING" }, { site: "Crunchyroll", url: "https://example.com/cr", type: "STREAMING" }], streamingEpisodes: [{ title: "Episode 8 - La nuit", site: "Crunchyroll", url: "https://example.com/8" }] } } })) : vrai(u, i));
     });
-    await nav("Réglages"); await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button", { name: "Crunchyroll" }).click(); await page.waitForTimeout(350);
+    await volet("En ligne"); await page.getByRole("group", { name: "Mes plateformes" }).getByRole("button", { name: "Crunchyroll" }).click(); await page.waitForTimeout(350);
     // un choix fait reste lisible, souris dessus ou non
     const seen = () => page.getByRole("button", { name: "Crunchyroll" }).evaluate((e) => { const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true }), lum = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); return x.getImageData(0, 0, 1, 1).data[1]; }, s = getComputedStyle(e); return Math.abs(lum(s.color) - lum(s.backgroundColor)); });
     assert.ok((await seen()) > 150, `survolé ${await seen()}`); await page.mouse.move(2, 2); await page.waitForTimeout(300); assert.ok((await seen()) > 150, `choisi ${await seen()}`);
@@ -757,6 +757,9 @@ try {
     await page.getByRole("button", { name: "Regarder en ligne" }).click();
     await until("plateformes", async () => (await page.locator(".places b").allInnerTexts()).join() === "Crunchyroll,Netflix");
     await page.locator(".places", { hasText: "droit à l'épisode 8" }).waitFor(); await page.waitForTimeout(300); await shot("16-en-ligne");
+    // un nom très long reste dans la fenêtre
+    const wide = await page.locator(".places").evaluate((u) => { const [b, m] = [u.querySelector("b"), u.querySelector("small")], keep = [b.textContent, m.textContent], d = u.closest("dialog"); b.textContent = "Un nom de plateforme vraiment très long ".repeat(3); m.textContent = "Un.titre.sans.espaces.".repeat(12); const r = u.querySelector("button").getBoundingClientRect(), over = d.scrollWidth - d.clientWidth, out = r.right - d.getBoundingClientRect().right; [b.textContent, m.textContent] = keep; return [over, out < 0]; });
+    assert.deepEqual(wide, [0, true]);
     await page.locator(".places button").first().click();
     assert.equal(await until("navigateur", () => app.evaluate(() => globalThis.vu[0])), "https://example.com/8");
     await page.evaluate(() => { window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus")); });

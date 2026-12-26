@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { KINDS, kindInfo, statusLabel, totalTime } from "../../shared/kinds.ts";
+import { KINDS, kindInfo, totalTime } from "../../shared/kinds.ts";
 import type { Item, Kind } from "../../shared/types.ts";
 import { heat, useGlide } from "../look.ts";
 import { useStore } from "../store.tsx";
-import { Head, span } from "../ui.tsx";
+import { Head, Line, Stars, Tile, span } from "../ui.tsx";
 import { useStored } from "../readers/common.tsx";
 import { Bubbles } from "./Bubbles.tsx";
 
@@ -19,7 +19,7 @@ function Bars({ title, data, empty }: { title: string; data: { label: string; fu
   );
 }
 export function Stats() {
-  const { items, go, setQuery } = useStore();
+  const { items, go, setQuery, open } = useStore();
   const [tab, setTab] = useStored("stats-vue", "bulles");
   const [by, setBy] = useStored("stats-bulles", "type");
   const years = [...new Set(items.flatMap((i) => (i.finishedAt ? [i.finishedAt.slice(0, 4)] : [])))].sort().reverse();
@@ -31,6 +31,7 @@ export function Stats() {
   });
   const notes = Array.from({ length: 10 }, (_, k) => ({ label: ((k + 1) / 2).toLocaleString("fr"), full: `${((k + 1) / 2).toLocaleString("fr")} sur 5`, n: items.filter((i) => i.rating === k + 1).length }));
   const rated = items.filter((i) => i.rating);
+  const best = [...rated].sort((a, b) => b.rating! - a.rating! || (b.finishedAt ?? "").localeCompare(a.finishedAt ?? "")).slice(0, 6);
   const avg = (l: Item[]) => { const r = l.filter((i) => i.rating); return r.length ? (r.reduce((s, i) => s + i.rating!, 0) / r.length / 2).toLocaleString("fr", { maximumFractionDigits: 1 }) : "–"; };
   const top = Object.entries(items.flatMap((i) => i.genres).reduce<Record<string, number>>((m, g) => ({ ...m, [g]: (m[g] ?? 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).slice(0, 18);
   const days = new Set(items.flatMap((i) => [...Object.entries(i.readTime ?? {}), ...(i.kind === "livre" ? Object.entries(i.listenTime ?? {}) : [])]).filter(([, s]) => s >= 60).map(([d]) => d));
@@ -46,18 +47,18 @@ export function Stats() {
   const kinds = KINDS.map((k) => ({ k, l: items.filter((i) => i.kind === k.id) })).filter((x) => x.l.length).sort((a, b) => b.l.length - a.l.length);
   const works = (n: number) => `${n.toLocaleString("fr")} ${n > 1 ? "œuvres" : "œuvre"}`;
   const bubbles = by === "genre" ? top.map(([g, n]) => ({ id: g, label: g, n, text: works(n) })) : kinds.map(({ k, l }) => ({ id: k.id, label: k.plural, n: l.length, text: works(l.length) }));
-  const facts: [string, string, boolean?][] = [
-    ["Terminées", done.toLocaleString("fr")], ["Note moyenne", avg(rated)], ["Temps de lecture", span(reading)], ["Audiolivres", span(listened)],
-    ["Jours de lecture d'affilée", String(streak)], ["Heures de jeu", Math.round(hours).toLocaleString("fr")], ["Platines", String(items.filter((i) => i.trophies?.platinum).length), !items.some((i) => i.trophies)],
+  const facts: [string, string][] = [
+    ["Note moyenne", avg(rated)], ["Temps de lecture", span(reading)], ["Audiolivres", span(listened)],
+    ["Jours de lecture d'affilée", String(streak)], ["Heures de jeu", Math.round(hours).toLocaleString("fr")], ["Platines", String(items.filter((i) => i.trophies?.platinum).length)],
   ];
   const seg = (value: string, set: (v: string) => void, all: [string, string][], label: string) => <span className="seg text" role="group" aria-label={label}>{all.map(([v, l]) => <button key={v} aria-pressed={value === v} onClick={() => set(v)}>{l}</button>)}</span>;
   return (
     <div className="duo stats">
       <section className="pane left" aria-label="En chiffres">
-        <Head n={total} unit={total > 1 ? "œuvres" : "œuvre"}>{done ? `${Math.round((done / Math.max(1, items.length)) * 100)} % terminées.` : "Rien de terminé pour l'instant."}</Head>
-        <dl className="facts">{facts.filter((f) => !f[2]).map(([l, v]) => <div key={l}><dt>{l}</dt><dd>{v}</dd></div>)}</dl>
-        <h2>Par type</h2>
-        <ul className="lines kinds">{kinds.map(({ k, l }) => <li key={k.id}><button className="line" onClick={() => go(k.id)}><span><b>{k.plural}</b><small>{l.filter((i) => i.status === "termine").length}{" "}{statusLabel(k.id, "termine").toLowerCase()}{l.filter((i) => i.status === "termine").length > 1 ? "s" : ""}, {l.filter((i) => i.status === "encours").length} en cours{avg(l) !== "–" ? `, ${avg(l)} de moyenne` : ""}</small></span><b>{l.length}</b></button></li>)}</ul>
+        <Head n={total} unit={total > 1 ? "œuvres" : "œuvre"}>{done ? `${done.toLocaleString("fr")} ${done > 1 ? "terminées" : "terminée"}` : "Rien de terminé pour l'instant"}</Head>
+        <dl className="facts">{facts.filter(([, v]) => !["0", "–", "0 min"].includes(v)).map(([l, v]) => <div key={l}><dt>{l}</dt><dd>{v}</dd></div>)}</dl>
+        {tab === "bulles" && by === "type" ? best.length > 0 && <><h2>Mes mieux notées</h2><ul className="lines">{best.map((i) => <Line key={i.id} onClick={() => open(i.id)} icon={<Tile item={i} />} title={i.title} text={kindInfo(i.kind).plural}><Stars value={i.rating} size={12} /></Line>)}</ul></> : <><h2>Par type</h2>
+        <ul className="lines kinds">{kinds.map(({ k, l }) => <li key={k.id}><button className="line" onClick={() => go(k.id)}><span><b>{k.plural}</b>{avg(l) !== "–" && <small>{avg(l)} de moyenne</small>}</span><b>{l.length}</b></button></li>)}</ul></>}
       </section>
       <section className="pane right" aria-label="En images">
         <div className="tools">{seg(tab, setTab, [["bulles", "Bulles"], ["graphiques", "Graphiques"]], "Affichage")}

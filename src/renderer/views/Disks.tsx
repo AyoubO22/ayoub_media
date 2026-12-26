@@ -36,14 +36,14 @@ export function Disks() {
 
   return (
     <div className="page disks">
-      <Head n="Disques" unit="et dossiers">{roots.length ? "Branche ton disque, l'app retrouve tes fichiers." : ""}</Head>
+      <Head n="Disques" unit="et dossiers" />
       <div className="center"><button className="primary big" disabled={Boolean(scan)} onClick={addRoot}><HardDrive size={16} /> Ajouter un disque ou un dossier</button></div>
-      {!roots.length && <p className="lead">Choisis ton disque dur externe ou un dossier. L'app lit les noms de fichiers, regroupe les épisodes et les tomes, puis te montre ce qu'elle a trouvé avant d'ajouter quoi que ce soit. Tes fichiers ne sont ni déplacés ni copiés.</p>}
+      {!roots.length && <p className="lead center">L'app te montre ce qu'elle a trouvé avant de l'ajouter. Tes fichiers ne bougent pas.</p>}
       <ul className="roots">{roots.map((r) => (
         <li key={r.path}>
           <HardDrive size={20} />
           <span className="what"><b>{r.path.split("/").pop() || r.path}</b><small>{r.path}</small></span>
-          <span className={r.online ? "state on" : "state"}>{r.online ? "Branché" : "Débranché"}</span>
+          {!r.online && <span className="state">Débranché</span>}
           <KindSelect auto value={r.kind} onChange={async (kind) => { const n = await run(api.setRoots(roots.map((x) => (x.path === r.path ? { ...x, kind: kind as Root["kind"] } : x)))); if (n) setRoots(n); }} />
           <button disabled={!r.online || Boolean(scan)} onClick={() => doScan(r)}><ScanSearch size={15} /> {scan?.path === r.path ? `${scan.n} fichiers…` : "Analyser"}</button>
           <button className="icon" title="Ce dossier a changé de place" aria-label="Ce dossier a changé de place" onClick={async () => { const x = await run(api.relocateRoot(r.path)); if (x) { setRoots(x.roots); toast(`${x.moved} fichiers mis à jour.`); } }}><FolderSync size={16} /></button>

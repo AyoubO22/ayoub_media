@@ -57,7 +57,7 @@ try {
   const far = path.join(tmp, "ailleurs/Ayoub Media.app"); await mkdir(path.dirname(far)); x("ditto", ["--noqtn", src, far]);
   const b = await launch(path.join(far, "Contents/MacOS/Ayoub Media"));
   await until("mal placée", async () => (await b.state()).misplaced);
-  await b.page.locator(".side").getByRole("button", { name: "Réglages" }).click();
+  await b.page.locator(".side").getByRole("button", { name: "Réglages" }).click(); await b.page.locator(".volets").getByRole("button", { name: "Fichiers" }).click();
   const left = new Promise((r) => b.e.process().once("exit", r));
   await b.page.getByRole("button", { name: "Réparer et rouvrir" }).click(); await left;
   const back = await until("rouverte depuis Applications", () => x("pgrep", ["-f", bin]).toString().trim().split("\n")[0]);
@@ -67,7 +67,7 @@ try {
   let a = await launch();
   await until("téléchargée", async () => (await a.state()).step === "prete" || ((await a.state()).step === "erreur" && Promise.reject(new Error((await a.state()).message))));
   await a.page.locator(".maj").waitFor();
-  if (process.env.SHOTS) { await a.page.locator(".side").getByRole("button", { name: "Réglages" }).click(); await a.page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded(); await a.page.waitForTimeout(700); await a.page.screenshot({ path: path.join(process.env.SHOTS, "17-maj.png") }); }
+  if (process.env.SHOTS) { await a.page.locator(".side").getByRole("button", { name: "Réglages" }).click(); await a.page.locator(".volets").getByRole("button", { name: "Fichiers" }).click(); await a.page.getByText("Mises à jour", { exact: true }).scrollIntoViewIfNeeded(); await a.page.waitForTimeout(700); await a.page.screenshot({ path: path.join(process.env.SHOTS, "17-maj.png") }); }
   await a.e.close();
   await until("remplacée en quittant", () => version() === "1.0.90001");
   x("codesign", ["--verify", "--deep", "--strict", app]);
