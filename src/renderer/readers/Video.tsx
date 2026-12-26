@@ -157,6 +157,10 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
   }, [item.id, file.id, remoteUrl, remoteHls]);
 
   const online = async (lang: string, asked: boolean) => {
+    if (remoteUrl) {
+      toast(remoteSubtitle ? "Les sous-titres fournis par ani-cli sont déjà chargés." : "La recherche OpenSubtitles nécessite un fichier local rattaché à la fiche.", !remoteSubtitle);
+      return;
+    }
     setSeeking(true);
     // hors ligne, la recherche automatique reste muette
     const p = await run(api.findSubtitle(item.id, file.id, lang, asked).catch((e: Error) => { if (!asked && /^Pas de réponse/.test(e.message)) return undefined; throw e; }));
@@ -174,7 +178,15 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       const subtitleUrl = remoteSubtitle;
       if (subtitleUrl) {
         setSubBusy(true);
-        void run(api.remoteSubtitle(subtitleUrl, remoteReferer, remoteOrigin)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
+        void run(api.remoteSubtitle(subtitleUrl, remoteReferer, remoteOrigin)).then((t) => {
+          if (!live) return;
+          setSubBusy(false);
+          if (t !== undefined) {
+            setExtra((x) => [...x.filter((y) => y.id !== "remote"), { id: "remote", title: "Sous-titres ani-cli" }]);
+            setSub("remote");
+            setCues(parseVtt(t));
+          }
+        }, () => { if (live) setSubBusy(false); });
       }
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
@@ -212,6 +224,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
   useEffect(() => { const v = video.current; if (v) { v.volume = volume; v.muted = muted; } }, [volume, muted]);
   useEffect(() => { if (video.current) { video.current.defaultPlaybackRate = speed; video.current.playbackRate = speed; } }, [speed]);
   useEffect(() => {
+    if (sub === "remote") return;
     setCues([]);
     if (!sub) return;
     let live = true;
