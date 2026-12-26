@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setFetch } from "../src/main/http.ts";
-import { episodeIn, whereToWatch } from "../src/main/watch.ts";
+import { episodeIn, rank, whereToWatch } from "../src/main/watch.ts";
 import { brand } from "../src/shared/platforms.ts";
 import type { Item, Settings } from "../src/shared/types.ts";
 
@@ -26,8 +26,30 @@ test("en ligne : les plateformes du pays avec TMDB, et une panne dite franchemen
   serve((u) => (u.includes("/watch/providers") ? { results: { BE: { link: "https://tmdb/be", flatrate: [{ provider_name: "Netflix" }, { provider_name: "Netflix Standard with Ads" }], rent: [{ provider_name: "Apple TV" }] }, FR: { link: "https://tmdb/fr", flatrate: [{ provider_name: "Canal+" }] } } } : {}));
   const film = item({ kind: "film", title: "Parasite", source: { catalog: "tmdb-movie", id: "7" } });
   assert.deepEqual((await whereToWatch(film, undefined, keys({ tmdbKey: "k" }), "BE")).places.map((p) => [p.site, Boolean(p.paid)]), [["Netflix", false], ["Apple TV", true]]);
-  assert.deepEqual((await whereToWatch(film, undefined, keys(), "BE")).places, []);
+  const none = (await whereToWatch(film, undefined, keys({ platforms: ["Netflix"] }), "BE")).places;
+  assert.deepEqual(none, [{ site: "Netflix", url: "https://www.netflix.com/search?q=Parasite", via: "recherche", maybe: true }]);
   setFetch((async () => { throw new Error("hors ligne"); }) as unknown as typeof fetch);
   assert.equal((await whereToWatch(item({}), 1, keys(), "BE")).failed, true);
   assert.deepEqual(["Animation Digital Network", "Amazon Prime Video", "Disney Plus", "HBO Max"].map(brand), ["ADN", "Prime Video", "Disney+", "Max"].map(brand));
+});
+
+const wiki = (label: string, more: object = {}) => {
+  const c = (v: string) => [{ rank: "normal", mainsnak: { datavalue: { value: v } } }];
+  return { entities: { Q1: { labels: { en: { value: label } }, claims: { P4947: c("7"), P1874: c("81221938"), P9586: c("umc.x"), ...more } }, P1874: { claims: { P1630: c("https://www.netflix.com/title/$1") } }, P9586: { claims: { P1630: c("https://ailleurs.example/$1") } } } };
+};
+const providers = { results: { BE: { link: "https://tmdb/be", flatrate: [{ provider_name: "Netflix" }, { provider_name: "Apple TV" }, { provider_name: "Inconnue" }] } } };
+const film = item({ kind: "film", title: "Parasite", source: { catalog: "tmdb-movie", id: "7" } });
+const urls = async (w: object | null) => {
+  serve((u) => { if (u.includes("/watch/providers")) return providers; if (!w) throw new Error("panne"); return u.includes("list=search") ? { query: { search: [{ title: "Q1" }] } } : w; });
+  return (await whereToWatch(film, undefined, keys({ tmdbKey: "k" }), "BE")).places.map((p) => [p.site, p.url, p.via]);
+};
+test("en ligne : la page du film, sinon la recherche de la plateforme, jamais JustWatch", async () => {
+  const apple = ["Apple TV", "https://tv.apple.com/search?term=Parasite", "recherche"], other = ["Inconnue", "https://tmdb/be", "liste"], find = ["Netflix", "https://www.netflix.com/search?q=Parasite", "recherche"];
+  assert.deepEqual(await urls(wiki("Parasite")), [["Netflix", "https://www.netflix.com/title/81221938", undefined], apple, other]);
+  assert.deepEqual(await urls(wiki("Un autre film")), [find, apple, other]); // mauvais titre
+  assert.deepEqual(await urls(null), [find, apple, other]); // Wikidata en panne
+});
+test("en ligne : le lien direct d'AniList passe avant une recherche", () => {
+  const r = rank([{ site: "Netflix", url: "r", via: "recherche" }, { site: "Netflix", url: "direct" }], []);
+  assert.equal(r[0].url, "direct"); assert.equal(r.length, 1);
 });
