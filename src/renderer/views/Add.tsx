@@ -5,6 +5,7 @@ import { KINDS, kindInfo, norm, statusLabel } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog } from "../ui.tsx";
+import { showPane } from "./Prefs.tsx";
 
 const ZLIB_LANGUAGES = [
   ["", "Toutes les langues"], ["french", "Français"], ["english", "English"], ["spanish", "Español"],
@@ -89,7 +90,7 @@ export function AddDialog() {
       <div className="chips">{KINDS.map((k) => <button key={k.id} aria-pressed={k.id === kind} onClick={() => { add(k.id); if (k.id !== "livre") setZlibMode(false); }}>{k.plural}</button>)}</div>
       {kind === "livre" && <div className="chips book-sources" role="group" aria-label="Source de recherche"><button aria-pressed={!zlibMode} onClick={() => setZlibMode(false)}>Catalogues</button><button aria-pressed={zlibMode} onClick={() => setZlibMode(true)}>Z-Library</button></div>}
       <div className="bigsearch"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Titre du ${kindInfo(kind).one}`.replace("du série", "de la série").replace("du anime", "de l'anime")} aria-label="Titre à chercher" /></div>
-      {noKey && !q && <p className="hint">Sans clé TMDB, les résultats sont en anglais. <button className="link" onClick={() => { add(null); go("reglages"); }}>Ajouter une clé gratuite</button></p>}
+      {noKey && !q && <p className="hint">Sans clé TMDB, les résultats sont en anglais. <button className="link" onClick={() => { add(null); showPane("catalogues"); go("reglages"); }}>Ajouter une clé gratuite</button></p>}
       {zlibMode ? <>
         <p className="hint">Installe <code>zlib-cli</code> avec Homebrew, puis lance <code>zlib login</code> dans Terminal. <button className="link" onClick={() => void run(api.openUrl("https://github.com/heartleo/zlib#quick-start"))}>Configuration de zlib</button></p>
         <label className="zlib-language"><span>Langue des livres</span><select aria-label="Langue des livres" value={zlibLanguage} onChange={(e) => setZlibLanguage(e.target.value)}>{ZLIB_LANGUAGES.map(([value, label]) => <option key={value || "all"} value={value}>{label}</option>)}</select></label>

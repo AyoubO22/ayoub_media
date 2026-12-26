@@ -108,7 +108,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (name === "psn") setPsn(d);
       if (name === "enrich") setEnrich(d);
       if (name === "episodes") setEpisodes({ ...d });
-      if (name === "news") toast(`${d.title} : ${d.body}`);
+      if (name === "news") toast(`${d.title}, ${d.body}`);
       if (name === "open") open(d);
       if (name === "play") play(d);
       if (name === "oops") toast(d, true);

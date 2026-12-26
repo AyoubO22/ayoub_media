@@ -6,6 +6,7 @@ import { PLATFORMS, brand } from "../../shared/platforms.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Dialog } from "../ui.tsx";
+import { showPane } from "./Prefs.tsx";
 
 /** L'épisode à regarder ensuite : son numéro, son rang dans la liste et son nom. */
 function useNext(item: Item) {
@@ -38,8 +39,8 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
         {found.places.length ? <ul className="places">{found.places.map((p) => (
           <li key={p.site}><button onClick={() => void visit(p.url)}><b>{p.site}</b><small>{[p.free && "gratuit", p.paid && "location ou achat", p.episode ? `droit à l'épisode ${p.episode}` : p.via === "recherche" ? "ouvre sa recherche" : p.via === "liste" ? "voir sur TMDB" : "ouvre la page du titre", mine.includes(brand(p.site)) && "ta plateforme"].filter(Boolean).join(", ")}</small><ExternalLink size={15} /></button></li>
         ))}</ul> : <p>Aucune plateforme connue pour ce titre.</p>}
-        <div className="row"><button className="link" onClick={() => { onClose(); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
-        <p className="hint">Un abonnement est souvent nécessaire. La VOSTFR se choisit sur la plateforme.</p>
+        <div className="row"><button className="link" onClick={() => { onClose(); showPane("ligne"); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
+        {item.kind === "anime" && <p className="hint">La VOSTFR se choisit sur la plateforme.</p>}
       </>}
     </Dialog>
   );

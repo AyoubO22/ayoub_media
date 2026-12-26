@@ -87,7 +87,7 @@ export function Card({ item, n = 0 }: { item: Item; n?: number }) {
         {p > 0 && p < 1 && item.status !== "termine" && <span className="bar"><i style={{ width: `${p * 100}%` }} /></span>}
       </span>
       <b>{item.title}</b>
-      <small>{[item.creator?.split(",")[0], item.year].filter(Boolean).join(", ") || "\u00a0"}</small>
+      <small>{[item.creator?.split(",")[0], item.year].filter(Boolean).join(", ")}</small>
       <Stars value={item.rating} size={12} />
     </button>
   );
@@ -131,3 +131,5 @@ export function Field({ label, value, onSave, type = "text", placeholder, grow }
 }
 export const span = (s: number) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 export const frDate = (d: string) => new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString("fr", { day: "numeric", month: "long", year: "numeric" });
+/** Le résultat d'un import, sans les zéros. */
+export const importText = (r: { source: string; added: number; updated: number; skipped: number }) => `${r.source} : ${[r.added && `${r.added} ajoutées`, r.updated && `${r.updated} mises à jour`, r.skipped && `${r.skipped} déjà là`].filter(Boolean).join(", ") || "rien à ajouter"}.`;
