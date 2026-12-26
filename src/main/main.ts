@@ -30,6 +30,7 @@ import * as ff from "./ffmpeg.ts";
 import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
+import { TorrentEngine, type TorrentSession } from "./torrents.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -75,7 +76,9 @@ async function saveSettings(patch: Partial<Settings>) {
 // ---------- état ----------
 let lib: Library;
 let win: BrowserWindow | null = null;
-const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean }>();
+const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean; torrent?: never } | { torrent: TorrentSession }>();
+const torrentEngine = new TorrentEngine();
+const pendingTorrents = new Map<string, { infoHash: string; sources?: string[]; fileIdx?: number }>();
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
 async function openLibrary() {
@@ -465,14 +468,22 @@ const api = {
     return p && { id: `f${p}` };
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
-  async torrentioStreams(id: string, episode?: number) {
+    async torrentioStreams(id: string, episode?: number) {
     const item = lib.get(id);
     const streams = await torrentioStreams(item, settings.torrentioManifestUrl || TORRENTIO_MANIFEST, settings.tmdbKey, episode);
-    return streams.map((stream) => {
-      const token = randomUUID();
-      remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
-      return { ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url };
-    });
+      await mkdir(path.join(cacheDir(), "torrents"), { recursive: true });
+      const playable = [];
+      for (const stream of streams) {
+        const token = randomUUID();
+        if (stream.url) {
+          remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
+          playable.push({ ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url });
+        } else if (stream.infoHash) {
+          pendingTorrents.set(token, { infoHash: stream.infoHash, sources: stream.sources, fileIdx: stream.fileIdx });
+          playable.push({ ...stream, url: `app://local/torrent/${token}` });
+        }
+      }
+      return playable;
   },
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
@@ -657,9 +668,38 @@ async function handle(req: Request): Promise<Response> {
         });
         return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
       }
+      case "torrent": {
+        let session = torrentEngine.get(parts[1]);
+        if (!session) {
+          const pending = pendingTorrents.get(parts[1]);
+          if (pending) {
+            pendingTorrents.delete(parts[1]);
+            session = await torrentEngine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"));
+            torrentEngine.add(parts[1], session);
+          }
+        }
+        if (!session) return new Response("Torrent expiré.", { status: 404 });
+        const size = session.file.length;
+        const h: Record<string, string> = {
+          "Content-Type": MIME[extOf(session.file.name)] ?? "video/mp4",
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
+        };
+        const m = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
+        let start = 0, end = size - 1;
+        if (m && (m[1] || m[2])) {
+          if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(end, +m[2]); } else start = Math.max(0, size - +m[2]);
+          if (start > end || start >= size) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+          h["Content-Range"] = `bytes ${start}-${end}/${size}`;
+        }
+        h["Content-Length"] = String(end - start + 1);
+        if (req.method === "HEAD") return new Response(null, { status: m ? 206 : 200, headers: h });
+        const body = session.file.createReadStream({ start, end });
+        return new Response(Readable.toWeb(body as any) as ReadableStream, { status: m ? 206 : 200, headers: h });
+      }
       case "remote": {
         const source = remoteStreams.get(parts[1]);
-        if (!source) return new Response("Flux expiré.", { status: 404 });
+        if (!source || !("url" in source)) return new Response("Flux expiré.", { status: 404 });
         const target = url.searchParams.get("source") ?? source.url;
         let targetUrl: URL;
         try { targetUrl = new URL(target); } catch { return new Response("Adresse de flux invalide.", { status: 400 }); }
@@ -731,7 +771,7 @@ app.on("before-quit", (e) => {
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
-  void lib.flush().then(() => { flushed = true; app.quit(); });
+  void lib.flush().then(async () => { await torrentEngine.closeAll(); flushed = true; app.quit(); });
 });
 
 void app.whenReady().then(async () => {

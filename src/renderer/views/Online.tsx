@@ -45,6 +45,7 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
     } finally { setTorrentioBusy(false); }
   };
   const playTorrentio = (stream: TorrentioStream) => {
+    if (!stream.url) return;
     play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio" } });
     onClose();
   };
