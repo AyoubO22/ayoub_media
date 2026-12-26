@@ -105,7 +105,7 @@ export interface Settings {
   /** clé GitHub en lecture seule, pour les mises à jour */
   updateKey: string;
 }
-export interface Place { site: string; url: string; free?: boolean; paid?: boolean; /** le lien mène droit à cet épisode */ episode?: number }
+export interface Place { site: string; url: string; free?: boolean; paid?: boolean; /** le lien n'est pas la page du titre : la recherche de la plateforme, ou la liste de TMDB */ via?: "recherche" | "liste"; /** disponibilité inconnue */ maybe?: boolean; /** le lien mène droit à cet épisode */ episode?: number }
 export interface Online { places: Place[]; all: string; country: string; failed: boolean }
 export interface Trophies { earned: number; total: number; platinum?: boolean; story?: boolean }
 export interface PsnState {

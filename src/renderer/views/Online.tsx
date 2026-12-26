@@ -34,10 +34,11 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
     <Dialog title="Regarder en ligne" onClose={onClose}>
       <p className="hint">{item.title}{next?.label ? `, ${next.label.toLowerCase()}` : ""}. S'ouvre dans ton navigateur.</p>
       {!found ? <p>Recherche des plateformes…</p> : <>
+        {found.places.some((p) => p.maybe) && <p>{found.failed ? "Les catalogues ne répondent pas. Vérifie ta connexion." : item.kind === "anime" || settings.tmdbKey ? "Aucune plateforme connue pour ce titre." : "Avec une clé TMDB, l'app sait quelles plateformes l'ont dans ton pays."} En attendant, tu peux le chercher ici :</p>}
         {found.places.length ? <ul className="places">{found.places.map((p) => (
-          <li key={p.site}><button onClick={() => void visit(p.url)}><b>{p.site}</b><small>{[p.free && "gratuit", p.paid && "location ou achat", p.episode && `droit à l'épisode ${p.episode}`, mine.includes(brand(p.site)) && "ta plateforme"].filter(Boolean).join(", ")}</small><ExternalLink size={15} /></button></li>
-        ))}</ul> : <p>{found.failed ? "Les catalogues ne répondent pas. Vérifie ta connexion." : item.kind === "anime" || settings.tmdbKey ? "Aucune plateforme connue pour ce titre." : "Avec une clé TMDB, l'app affiche ici les plateformes de ton pays."}</p>}
-        <div className="row"><button onClick={() => void visit(found.all)}>Chercher sur JustWatch <ExternalLink size={14} /></button><button className="link" onClick={() => { onClose(); go("reglages"); }}>Choisir mes plateformes</button></div>
+          <li key={p.site}><button onClick={() => void visit(p.url)}><b>{p.site}</b><small>{[p.free && "gratuit", p.paid && "location ou achat", p.episode ? `droit à l'épisode ${p.episode}` : p.via === "recherche" ? "ouvre sa recherche" : p.via === "liste" ? "voir sur TMDB" : "ouvre la page du titre", mine.includes(brand(p.site)) && "ta plateforme"].filter(Boolean).join(", ")}</small><ExternalLink size={15} /></button></li>
+        ))}</ul> : <p>Aucune plateforme connue pour ce titre.</p>}
+        <div className="row"><button className="link" onClick={() => { onClose(); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
         <p className="hint">Un abonnement est souvent nécessaire. La VOSTFR se choisit sur la plateforme.</p>
       </>}
     </Dialog>
