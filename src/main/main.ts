@@ -29,6 +29,7 @@ import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
 import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
+import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -52,7 +53,7 @@ let settings: Settings;
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", updateKey: "",
+    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", torrentioManifestUrl: TORRENTIO_MANIFEST, updateKey: "",
   };
   let saved = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -464,6 +465,15 @@ const api = {
     return p && { id: `f${p}` };
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
+  async torrentioStreams(id: string, episode?: number) {
+    const item = lib.get(id);
+    const streams = await torrentioStreams(item, settings.torrentioManifestUrl || TORRENTIO_MANIFEST, settings.tmdbKey, episode);
+    return streams.map((stream) => {
+      const token = randomUUID();
+      remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
+      return { ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url };
+    });
+  },
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
 

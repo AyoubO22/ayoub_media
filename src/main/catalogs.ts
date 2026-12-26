@@ -30,7 +30,7 @@ async function tmdbDetails(r: CatalogResult, key: string): Promise<CatalogResult
   return { ...r, genres: (d.genres ?? []).map((g: any) => g.name), creator: (people ?? []).map((p: any) => p.name).join(", ") || undefined, total: d.number_of_episodes };
 }
 
-export const tmdbImdb = async (id: string, key: string): Promise<string | undefined> => (await getJson(...tmdbUrl(`tv/${id}/external_ids`, key))).imdb_id || undefined;
+export const tmdbImdb = async (kind: "movie" | "tv", id: string, key: string): Promise<string | undefined> => (await getJson(...tmdbUrl(`${kind}/${id}/external_ids`, key))).imdb_id || undefined;
 
 /** L'identifiant YouTube de la bande-annonce : en français si elle existe, officielle de préférence. */
 export async function tmdbTrailer(kind: "movie" | "tv", id: string, key: string): Promise<string | undefined> {
