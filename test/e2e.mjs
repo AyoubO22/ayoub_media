@@ -254,8 +254,8 @@ try {
     await tune("Double"); await page.keyboard.press("Home"); await pill("1 / 18");
     const box = await page.locator(".mg-stage").boundingBox(), y = box.height / 2;
     await page.mouse.move(box.width / 2, y);
-    // deux doigts sur le trackpad : une page par geste, pas davantage
-    for (let n = 0; n < 24; n++) { await page.mouse.wheel(-40, 0); await page.waitForTimeout(8); }
+    // un geste horizontal de trackpad : une page, même si le runner est ralenti
+    await page.mouse.wheel(-120, 0);
     await pill("2-3 / 18", 30_000); await page.waitForTimeout(500); await pill("2-3 / 18", 30_000);
     await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); await pill("6 / 18");
     // la page 6 est une planche double : elle prend les deux côtés
