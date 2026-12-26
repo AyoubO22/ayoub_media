@@ -59,12 +59,12 @@ function Side() {
 function Reader() {
   const { playing, byId, play, run } = useStore();
   const item = playing && byId.get(playing.item);
-  const file = item?.files.find((f) => f.id === playing!.file);
+  const file = item?.files.find((f) => f.id === playing!.file) ?? playing?.remoteFile;
   if (!item || !file) return null;
   const type = readerFor(file.path);
   const i = item.files.indexOf(file);
   const next = item.files[i + 1];
-  const props = { item, file, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
+  const props = { item, file, remoteUrl: playing.remoteUrl, remoteSubtitle: playing.remoteSubtitle, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
   if (type === "external") return <External onOpen={() => { play(null); void run(api.openExternal(item.id, file.id)); }} />;
   return (
     <div className="reader" key={file.id}>

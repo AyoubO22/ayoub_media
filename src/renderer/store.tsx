@@ -14,7 +14,7 @@ interface Store {
   enrich: { done: number; total: number; title: string } | null;
   view: View; go(v: View): void; query: string; setQuery(q: string): void;
   openId: string | null; open(id: string | null): void;
-  playing: { item: string; file: string } | null; play(p: { item: string; file: string } | null): void;
+  playing: { item: string; file: string; remoteUrl?: string; remoteSubtitle?: string; remoteFile?: Item["files"][number] } | null; play(p: { item: string; file?: string; remoteUrl?: string; remoteSubtitle?: string; remoteFile?: Item["files"][number] } | null): void;
   listening: { item: string; file: string; at?: number } | null; listen(p: { item: string; file: string; at?: number } | null): void;
   /** analyse vocale en cours */
   voice: { item: string; state: SyncState } | null;
@@ -76,8 +76,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
   const play = useCallback((p: Store["playing"]) => {
     if (!p) { morph("lecteur", () => setPlaying(null)); void api.releaseFiles(); return; }
-    void run(api.checkFile(p.item, p.file)).then((ok) => { if (!ok) return;
-      const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file);
+    const check = p.remoteUrl ? Promise.resolve(true) : api.checkFile(p.item, p.file);
+    void run(check).then((ok) => { if (!ok) return;
+      const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file) ?? p.remoteFile;
       const type = f && readerFor(f.path);
       if (type === "audio") { listen(p); return; }
       if (type === "video") listen(null); // pas deux sons à la fois

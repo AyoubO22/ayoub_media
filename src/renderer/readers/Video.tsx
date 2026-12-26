@@ -46,7 +46,7 @@ const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", b
 const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
 type Mode = "direct" | "copy" | "h264";
 
-export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
+export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle }: ReaderProps) {
   const { settings, run, toast } = useStore();
   const video = useRef<HTMLVideoElement>(null);
   const sid = useRef(crypto.randomUUID());
@@ -77,7 +77,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const [kept, setLook] = useStored<Partial<Look>>("allure-st", {});
   const look = { ...LOOK, ...kept };
   const [menu, setMenu] = useState<"" | "audio" | "sub" | "look" | "speed">("");
-  const pos = usePosition(item, file, 10_000);
+  const pos = usePosition(item, file, 10_000, undefined, Boolean(remoteUrl));
   const duration = info?.duration || (Number.isFinite(video.current?.duration) ? video.current!.duration : 0);
   const idle = useIdle(2600, paused || Boolean(menu) || !info?.hasVideo);
 
@@ -89,6 +89,15 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
     setMode(m);
     setAudio(a);
     try {
+      if (remoteUrl) {
+        offsetRef.current = 0;
+        setOffset(0);
+        v.src = remoteUrl;
+        if (t > 0) v.currentTime = t;
+        setTarget(null);
+        await v.play();
+        return;
+      }
       if (m === "direct") {
         offsetRef.current = 0;
         setOffset(0);
@@ -113,7 +122,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
       if (me === turn.current) setTarget(null);
       if (me === turn.current && (e as Error).name !== "AbortError" && !v.error) setError((e as Error).message);
     }
-  }, [item.id, file.id]);
+  }, [item.id, file.id, remoteUrl]);
 
   const online = async (lang: string, asked: boolean) => {
     setSeeking(true);
@@ -127,6 +136,19 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
 
   useEffect(() => {
     let live = true;
+    if (remoteUrl) {
+      const i: VideoInfo = { duration: 0, audio: [], subs: [], hasVideo: true, direct: true, copyVideo: false };
+      setInfo(i);
+      const subtitleUrl = remoteSubtitle;
+      if (subtitleUrl) {
+        setSubBusy(true);
+        void run(api.remoteSubtitle(subtitleUrl)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); } }, () => { if (live) setSubBusy(false); });
+      }
+      const p = file.position;
+      const start = p && !p.done && p.value > 5 ? p.value : 0;
+      void load("direct", 0, start);
+      return () => { live = false; turn.current++; if (video.current) { video.current.removeAttribute("src"); video.current.load(); } };
+    }
     const hevc = document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L120.B0"') !== "";
     api.videoInfo(item.id, file.id, hevc).then((i) => {
       if (!live) return;
@@ -190,6 +212,7 @@ export function VideoPlayer({ item, file, onClose, onNext }: ReaderProps) {
   const onError = () => {
     const v = video.current;
     if (!v?.getAttribute("src") || !info) return;
+    if (remoteUrl) { setError("Le flux distant n'est plus disponible. Réessaie dans un instant."); return; }
     const t = time;
     if (mode === "direct") void load(info.copyVideo ? "copy" : "h264", audio, t);
     else if (mode === "copy" && info.hasVideo) void load("h264", audio, t);
