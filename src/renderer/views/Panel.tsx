@@ -57,7 +57,7 @@ function Sheet({ item }: { item: Item }) {
             <Stars value={item.rating} onChange={(rating) => set({ rating })} size={28} />
             <div className="acts">
             {file && <button className="primary big" onClick={() => play({ item: item.id, file: file.id })}><Play size={18} fill="currentColor" /> {file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? file.label : ""}</button>}
-            {item.kind === "anime" && <button className="primary big" onClick={async () => { const p = await run(api.streamAnime(item.id, file?.id)); if (p) play(p); }}><Play size={18} /> Regarder en streaming</button>}
+            {item.kind === "anime" && <button className="primary big" onClick={async () => { const p = await run(api.streamAnime(item.id, file?.id)); if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming" } }); }}><Play size={18} /> Regarder en streaming</button>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
