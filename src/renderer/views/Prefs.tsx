@@ -40,6 +40,10 @@ export function Prefs() {
         <p>Tes plateformes passent en premier quand tu cliques sur « Regarder en ligne ».</p>
         <Platforms />
         <div className="fields"><label className="field"><span>Pays</span><select value={settings.country} onChange={(e) => void save({ country: e.target.value })}><option value="">Celui du Mac</option>{COUNTRIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label></div>
+        <h3>Torrentio</h3>
+        <p>Ajoute le lien du manifest copié depuis la page de configuration Torrentio. Laisse vide pour utiliser le manifest public.</p>
+        <div className="fields">{key("torrentioManifestUrl", "Manifest Torrentio", "https://torrentio.strem.fun/…/manifest.json")}</div>
+        <p>{site("https://torrentio.strem.fun/configure", "Configurer Torrentio")}</p>
         <h3>Sous-titres en ligne</h3>
         <p>Quand une vidéo n'a rien dans ta langue de sous-titres, l'app en cherche sur OpenSubtitles et les garde. Il faut une clé.</p>
         <div className="fields">{key("openSubtitlesKey", "Clé API OpenSubtitles")}</div>

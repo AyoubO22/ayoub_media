@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ExternalLink, X } from "lucide-react";
-import type { Item, Online as Found } from "../../shared/types.ts";
+import type { Item, Online as Found, TorrentioStream } from "../../shared/types.ts";
 import { code, follow, out } from "../../shared/episodes.ts";
 import { PLATFORMS, brand } from "../../shared/platforms.ts";
 import { api } from "../api.ts";
@@ -19,9 +19,12 @@ function useNext(item: Item) {
 
 /** Les plateformes officielles qui ont ce titre. */
 export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void }) {
-  const { run, settings, setAway, go } = useStore();
+  const { run, settings, setAway, go, play } = useStore();
   const next = useNext(item);
   const [found, setFound] = useState<Found | null>(null);
+  const [torrentio, setTorrentio] = useState<TorrentioStream[] | null>(null);
+  const [torrentioBusy, setTorrentioBusy] = useState(false);
+  const [torrentioError, setTorrentioError] = useState("");
   useEffect(() => { let on = true; void run(api.whereToWatch(item.id, next?.n)).then((r) => { if (on) r ? setFound(r) : onClose(); }); return () => { on = false; }; }, []);
   const visit = async (url: string) => {
     // avant d'ouvrir : le navigateur prend la main tout de suite
@@ -30,6 +33,21 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
     onClose();
   };
   const mine = settings.platforms.map(brand);
+  const findTorrentio = async () => {
+    setTorrentioBusy(true);
+    setTorrentioError("");
+    try {
+      const streams = await run(api.torrentioStreams(item.id, next?.n));
+      setTorrentio(streams ?? []);
+      if (!streams?.length) setTorrentioError("Aucun flux HTTP lisible. Un manifest Debrid configuré est généralement nécessaire pour lire depuis l'app.");
+    } catch (e) {
+      setTorrentioError((e as Error).message);
+    } finally { setTorrentioBusy(false); }
+  };
+  const playTorrentio = (stream: TorrentioStream) => {
+    play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio" } });
+    onClose();
+  };
   return (
     <Dialog title="Regarder en ligne" onClose={onClose}>
       <p className="hint">{item.title}{next?.label ? `, ${next.label.toLowerCase()}` : ""}. S'ouvre dans ton navigateur.</p>
@@ -38,6 +56,13 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
         {found.places.length ? <ul className="places">{found.places.map((p) => (
           <li key={p.site}><button onClick={() => void visit(p.url)}><b>{p.site}</b><small>{[p.free && "gratuit", p.paid && "location ou achat", p.episode ? `droit à l'épisode ${p.episode}` : p.via === "recherche" ? "ouvre sa recherche" : p.via === "liste" ? "voir sur TMDB" : "ouvre la page du titre", mine.includes(brand(p.site)) && "ta plateforme"].filter(Boolean).join(", ")}</small><ExternalLink size={15} /></button></li>
         ))}</ul> : <p>Aucune plateforme connue pour ce titre.</p>}
+        {(item.kind === "film" || item.kind === "serie") && <section>
+          <h3>Torrentio</h3>
+          {!torrentio && <button className="primary" disabled={torrentioBusy} onClick={() => void findTorrentio()}>{torrentioBusy ? "Recherche des flux…" : "Chercher un flux Torrentio"}</button>}
+          {torrentioError && <p className="hint">{torrentioError}</p>}
+          {torrentio && torrentio.length > 0 && <ul className="places">{torrentio.map((s, n) => <li key={`${s.url}-${n}`}><button onClick={() => playTorrentio(s)}><b>{s.name || "Torrentio"}</b><small>{s.title || "Flux vidéo HTTP"}</small><ExternalLink size={15} /></button></li>)}</ul>}
+          <p className="hint">Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
+        </section>}
         <div className="row"><button className="link" onClick={() => { onClose(); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
         <p className="hint">Un abonnement est souvent nécessaire. La VOSTFR se choisit sur la plateforme.</p>
       </>}

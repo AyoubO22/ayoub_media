@@ -60,7 +60,7 @@ async function tvmazeId(item: Item, settings: Settings): Promise<string | undefi
   if (item.source?.catalog === "tvmaze") return item.source.id;
   if (item.source?.catalog === "tvdb") { const s = await getJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${item.source.id}`).catch(() => null); if (s?.id) return String(s.id); }
   if (item.source?.catalog === "tmdb-tv" && settings.tmdbKey) {
-    const imdb = await tmdbImdb(item.source.id, settings.tmdbKey);
+    const imdb = await tmdbImdb("tv", item.source.id, settings.tmdbKey);
     if (imdb) { const s = await getJson(`https://api.tvmaze.com/lookup/shows?imdb=${imdb}`).catch(() => null); if (s?.id) return String(s.id); }
   }
   for (const t of new Set([item.originalTitle, item.title])) {
