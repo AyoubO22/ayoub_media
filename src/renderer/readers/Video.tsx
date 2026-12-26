@@ -265,8 +265,26 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
   };
   const onError = () => {
     const v = video.current;
-    if (!v?.getAttribute("src") || !info) return;
-    if (remoteUrl) { setError("Le flux distant n'est plus disponible. Réessaie dans un instant."); return; }
+    if (!v?.getAttribute("src")) return;
+    if (remoteUrl) {
+      const me = turn.current;
+      const mediaError = v.error;
+      const detail = mediaError?.message || ({
+        1: "Lecture interrompue.",
+        2: "Erreur réseau pendant la lecture.",
+        3: "Impossible de décoder la vidéo.",
+        4: "Format ou source vidéo non pris en charge.",
+      }[mediaError?.code ?? 0] ?? "Le lecteur ne donne pas de détail.");
+      setWaiting(false);
+      setError(`Lecture du flux impossible : ${detail}`);
+      if (remoteUrl.startsWith("app://local/torrent/")) {
+        void api.torrentPlaybackError(remoteUrl).then((cause) => {
+          if (cause && me === turn.current) setError(`Lecture du torrent impossible : ${cause}`);
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (!info) return;
     const t = time;
     if (mode === "direct") void load(info.copyVideo ? "copy" : "h264", audio, t);
     else if (mode === "copy" && info.hasVideo) void load("h264", audio, t);

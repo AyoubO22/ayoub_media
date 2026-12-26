@@ -31,6 +31,7 @@ import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
 import type { TorrentEngine, TorrentSession } from "./torrents.ts";
+import { torrentResponse } from "./torrent-response.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -81,11 +82,21 @@ let torrentEngine: TorrentEngine | null = null;
 const getTorrentEngine = async () => {
   if (!torrentEngine) {
     const module = await import("./torrents.ts");
-    torrentEngine = new module.TorrentEngine();
+    torrentEngine ??= new module.TorrentEngine();
   }
   return torrentEngine;
 };
 const pendingTorrents = new Map<string, { infoHash: string; sources?: string[]; fileIdx?: number }>();
+const openingTorrents = new Map<string, Promise<TorrentSession>>();
+const torrentErrors = new Map<string, string>();
+function recordTorrentError(token: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!torrentErrors.has(token)) {
+    if (torrentErrors.size >= 100) torrentErrors.delete(torrentErrors.keys().next().value!);
+    torrentErrors.set(token, message);
+  }
+  console.error("[torrent]", message);
+}
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
 async function openLibrary() {
@@ -503,6 +514,11 @@ const api = {
     }
     return playable;
   },
+  torrentPlaybackError(url: string) {
+    const source = new URL(url);
+    const match = source.protocol === "app:" && source.hostname === "local" && source.pathname.match(/^\/torrent\/([a-f0-9-]+)$/i);
+    return match ? torrentErrors.get(match[1]) ?? null : null;
+  },
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
 
@@ -687,34 +703,27 @@ async function handle(req: Request): Promise<Response> {
         return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
       }
       case "torrent": {
+        const token = parts[1];
         const engine = await getTorrentEngine();
-        let session = engine.get(parts[1]);
+        let session = engine.get(token);
         if (!session) {
-          const pending = pendingTorrents.get(parts[1]);
-          if (pending) {
-            pendingTorrents.delete(parts[1]);
-            session = await engine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"));
-            engine.add(parts[1], session);
+          let opening = openingTorrents.get(token);
+          const pending = pendingTorrents.get(token);
+          if (!opening && pending) {
+            pendingTorrents.delete(token);
+            opening = engine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"))
+              .then((session) => { engine.add(token, session); return session; })
+              .finally(() => openingTorrents.delete(token));
+            openingTorrents.set(token, opening);
           }
+          if (opening) session = await opening;
         }
-        if (!session) return new Response("Torrent expiré.", { status: 404 });
-        const size = session.file.length;
-        const h: Record<string, string> = {
-          "Content-Type": MIME[extOf(session.file.name)] ?? "video/mp4",
-          "Accept-Ranges": "bytes",
-          "Cache-Control": "no-store",
-        };
-        const m = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
-        let start = 0, end = size - 1;
-        if (m && (m[1] || m[2])) {
-          if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(end, +m[2]); } else start = Math.max(0, size - +m[2]);
-          if (start > end || start >= size) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
-          h["Content-Range"] = `bytes ${start}-${end}/${size}`;
+        // HEAD et GET peuvent arriver ensemble ; ils partagent l'ouverture du torrent.
+        if (!session) {
+          if (!torrentErrors.has(token)) recordTorrentError(token, new Error("Torrent expiré."));
+          return new Response(torrentErrors.get(token), { status: 404 });
         }
-        h["Content-Length"] = String(end - start + 1);
-        if (req.method === "HEAD") return new Response(null, { status: m ? 206 : 200, headers: h });
-        const body = session.file.createReadStream({ start, end });
-        return new Response(Readable.toWeb(body as any) as ReadableStream, { status: m ? 206 : 200, headers: h });
+        return torrentResponse(session.file, req, MIME[extOf(session.file.name)] ?? "video/mp4", (e) => recordTorrentError(token, e));
       }
       case "remote": {
         const source = remoteStreams.get(parts[1]);
@@ -751,6 +760,10 @@ async function handle(req: Request): Promise<Response> {
       }
     }
   } catch (e) {
+    if (parts[0] === "torrent") {
+      recordTorrentError(parts[1], e);
+      return new Response(torrentErrors.get(parts[1]), { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     return new Response((e as Error).message, { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
 }
