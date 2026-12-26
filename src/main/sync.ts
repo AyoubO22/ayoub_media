@@ -2,7 +2,7 @@
 import { powerSaveBlocker, utilityProcess, type UtilityProcess } from "electron";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { readerFor } from "../shared/kinds.ts";
 import { CHUNK, STRANGER, chunkName, langOf, stranger, type BookText, type SyncData, type SyncState } from "../shared/sync.ts";
@@ -23,9 +23,16 @@ export class Sync {
   private get model() { return path.join(this.o.userData, "models", "ggml-base.bin"); }
   private out(item: string, file: string) { return path.join(this.o.lib().dir, "sync", `${item}-${file}.json`); }
   private audio(item: string) { return this.o.lib().get(item).files.filter((f) => readerFor(f.path) === "audio"); }
-  private async kept(file: string) {
-    const s = await stat(file);
+  private async kept(file: string, now = file) {
+    const s = await stat(now);
     return path.join(this.o.userData, "cache", "voix", createHash("sha1").update(`${file}|${s.size}|${s.mtimeMs}`).digest("hex"));
+  }
+
+  /** L'audio déjà écouté suit un fichier déplacé. */
+  async moved(from: string, to: string) {
+    if (readerFor(to) !== "audio") return;
+    const [a, b] = await Promise.all([this.kept(from, to), this.kept(to)]);
+    if (existsSync(a) && !existsSync(b)) await rename(a, b);
   }
 
   /** Synchronisation à utiliser : celle de l'éditeur si le livre n'a pas d'audio à part. */

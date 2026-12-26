@@ -27,6 +27,7 @@ import { tvdbCheck } from "./tvdb.ts";
 import { rankOf } from "../shared/episodes.ts";
 import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
+import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +86,16 @@ async function openLibrary() {
   if (volume && !existsSync(volume)) { libraryError = `Le disque de ta bibliothèque n'est pas branché (${settings.libraryDir}).`; return; }
   try { await lib.load(); } catch (e) { libraryError = `Bibliothèque inaccessible : ${(e as Error).message}`; }
 }
+
+/** Retrouve les fichiers déplacés sous les dossiers connus. Rend leur nombre. */
+let healing: Promise<number> | null = null;
+const heal = () => (healing ??= (async () => {
+  if (!lib || libraryError) return 0;
+  const map = findMoved([...lib.items.values()].flatMap((i) => i.files.map((f) => f.path)), settings.roots.map((r) => r.path));
+  if (!map.size) return 0;
+  for (const [from, to] of map) await sync.moved(from, to).catch((e) => console.error("[déplacés]", (e as Error).message));
+  return lib.repath((p) => map.get(p) ?? null);
+})().finally(() => { healing = null; }));
 
 async function filePath(itemId: string, fileId: string): Promise<string> {
   // « fichier~n » : n-ième audio rangé dans un EPUB déjà synchronisé
@@ -459,13 +470,16 @@ const api = {
   async addRoot(kind: Root["kind"]) {
     const [p] = await pick({ properties: ["openDirectory"], message: "Choisis un dossier ou un disque entier", defaultPath: process.platform === "darwin" ? "/Volumes" : undefined });
     if (p && !settings.roots.some((r) => r.path === p)) await saveSettings({ roots: [...settings.roots, { path: p, kind }] });
+    if (p) send("moved", await heal());
     return rootsOnline();
   },
   async setRoots(roots: Root[]) { await saveSettings({ roots: roots.map(({ path: p, kind }) => ({ path: p, kind })) }); return rootsOnline(); },
   roots: rootsOnline,
+  heal,
   async relocateRoot(from: string) {
     const [to] = await pick({ properties: ["openDirectory"], message: "Où se trouve ce dossier maintenant ?" });
     if (!to) return null;
+    for (const f of [...lib.items.values()].flatMap((i) => i.files)) if (f.path.startsWith(`${from}/`)) await sync.moved(f.path, to + f.path.slice(from.length)).catch(() => {});
     const moved = await lib.relocate(from, to);
     await saveSettings({ roots: settings.roots.map((r) => (r.path === from ? { ...r, path: to } : r)) });
     return { roots: rootsOnline(), moved };
@@ -474,6 +488,7 @@ const api = {
     const root = settings.roots.find((r) => r.path === rootPath);
     if (!root) throw new Error("Dossier inconnu.");
     if (!existsSync(root.path)) throw new Error("Ce disque n'est pas branché.");
+    send("moved", await heal()); // avant l'analyse, sinon chaque fichier déplacé serait ajouté en double
     return groupFiles(await walk(root.path, (n) => send("scan", n)), root, lib.items.values());
   },
   async importGroups(groups: FoundGroup[]) {

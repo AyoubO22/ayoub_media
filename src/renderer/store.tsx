@@ -91,7 +91,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    const found = (n: number) => { if (n) toast(n > 1 ? `${n} fichiers déplacés retrouvés.` : "Un fichier déplacé retrouvé."); };
+    void refresh().then(() => api.heal()).then(found, () => {});
     void api.updateState().then(setUpdate);
     void api.psnState().then(setPsn);
     return bridge.on((name, d) => {
@@ -102,6 +103,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return next;
       });
       if (name === "roots") setRoots(d);
+      if (name === "moved") found(d);
       if (name === "update") setUpdate(d);
       if (name === "psn") setPsn(d);
       if (name === "enrich") setEnrich(d);

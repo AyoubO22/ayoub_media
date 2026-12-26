@@ -685,6 +685,16 @@ try {
     await page.getByRole("button", { name: "Ce dossier a changé de place" }).click();
     await until("chemins", async () => (await items()).every((i) => i.files.every((f) => f.path.startsWith(`${disk}2/`))));
   });
+  await step("disque déplacé puis ajouté de nouveau : retrouvé sans doublon", async () => {
+    const before = await items(), root = path.join(tmp, "Ailleurs", path.basename(`${disk}2`));
+    await mkdir(path.dirname(root)); await rename(`${disk}2`, root); await pick(root);
+    await page.getByRole("button", { name: "Ajouter un disque ou un dossier" }).click();
+    await page.locator(".toast", { hasText: "fichiers déplacés retrouvés" }).waitFor();
+    await until("chemins", async () => (await items()).every((i) => i.files.every((f) => f.path.startsWith(`${root}/`))));
+    const count = (l) => l.map((i) => [i.id, i.files.map((f) => f.id + (f.position?.value ?? ""))]).sort();
+    assert.deepEqual(count(await items()), count(before));
+    await until("analyse finie", async () => !(await page.getByText(/^\d+ fichiers…$/).count()));
+  });
   await step("redémarrage", async () => {
     const before = await items();
     await app.close();
