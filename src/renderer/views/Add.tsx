@@ -6,6 +6,14 @@ import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog } from "../ui.tsx";
 
+const ZLIB_LANGUAGES = [
+  ["", "Toutes les langues"], ["french", "Français"], ["english", "English"], ["spanish", "Español"],
+  ["portuguese", "Português"], ["german", "Deutsch"], ["italian", "Italiano"], ["dutch", "Nederlands"],
+  ["russian", "Русский"], ["chinese", "中文"], ["japanese", "日本語"], ["korean", "한국어"],
+  ["arabic", "العربية"], ["polish", "Polski"], ["turkish", "Türkçe"], ["hindi", "हिन्दी"],
+] as const;
+const zlibLanguageName = (language?: string) => ZLIB_LANGUAGES.find(([value]) => value && value === language?.toLowerCase())?.[1] ?? language?.toUpperCase();
+
 export function useCatalog(kind: Kind, q: string) {
   const [state, set] = useState<{ list: CatalogResult[]; busy: boolean; error: string; done: string }>({ list: [], busy: false, error: "", done: "" });
   const turn = useRef(0);
@@ -47,6 +55,7 @@ export function AddDialog() {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
   const [zlibMode, setZlibMode] = useState(false);
+  const [zlibLanguage, setZlibLanguage] = useState("french");
   const [zlibState, setZlibState] = useState<{ list: ZlibBook[]; busy: boolean; error: string; done: string }>({ list: [], busy: false, error: "", done: "" });
   const state = useCatalog(kind, q);
   useEffect(() => {
@@ -57,12 +66,12 @@ export function AddDialog() {
     setZlibState((s) => ({ ...s, busy: true, error: "" }));
     const timer = setTimeout(async () => {
       try {
-        const list = await api.zlibSearch(query);
+        const list = await api.zlibSearch(query, zlibLanguage);
         if (active) setZlibState({ list, busy: false, error: "", done: query });
       } catch (e) { if (active) setZlibState({ list: [], busy: false, error: (e as Error).message, done: query }); }
     }, 450);
     return () => { active = false; clearTimeout(timer); };
-  }, [zlibMode, kind, q]);
+  }, [zlibMode, kind, q, zlibLanguage]);
   const put = async (r: CatalogResult, status: Status) => {
     if (busy) return;
     setBusy(r.id);
@@ -83,13 +92,14 @@ export function AddDialog() {
       {noKey && !q && <p className="hint">Sans clé TMDB, les résultats sont en anglais. <button className="link" onClick={() => { add(null); go("reglages"); }}>Ajouter une clé gratuite</button></p>}
       {zlibMode ? <>
         <p className="hint">Installe <code>zlib-cli</code> avec Homebrew, puis lance <code>zlib login</code> dans Terminal. <button className="link" onClick={() => void run(api.openUrl("https://github.com/heartleo/zlib#quick-start"))}>Configuration de zlib</button></p>
+        <label className="zlib-language"><span>Langue des livres</span><select aria-label="Langue des livres" value={zlibLanguage} onChange={(e) => setZlibLanguage(e.target.value)}>{ZLIB_LANGUAGES.map(([value, label]) => <option key={value || "all"} value={value}>{label}</option>)}</select></label>
         <div className="results" aria-busy={zlibState.busy}>
           {zlibState.busy && <p className="none">Recherche…</p>}
           {zlibState.error && <p className="none error">{zlibState.error}</p>}
           {zlibState.done && !zlibState.busy && !zlibState.error && !zlibState.list.length && <p className="none">Aucun EPUB trouvé pour « {zlibState.done} ».</p>}
           <ul>{zlibState.list.map((book) => <li key={book.id}>
             <span className="thumb"><span className="book-result-cover"><BookOpen size={19} /></span></span>
-            <span className="what"><b>{book.title}</b><small>{[book.creator, book.year, book.language?.toUpperCase()].filter(Boolean).join(" · ")}</small></span>
+            <span className="what"><b>{book.title}</b><small>{[book.creator, book.year, zlibLanguageName(book.language)].filter(Boolean).join(" · ")}</small></span>
             <button disabled={Boolean(busy)} onClick={async () => { setBusy(book.id); const result = await run(api.zlibDownload(book.id)); setBusy(""); if (result) { add(null); open(result.item.id); play({ item: result.item.id, file: result.file.id }); } }}><Download size={14} /> {busy === book.id ? "Téléchargement…" : "Télécharger et lire"}</button>
           </li>)}</ul>
         </div>
