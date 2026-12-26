@@ -479,22 +479,22 @@ const api = {
     return ff.subtitles("", subId, cacheDir());
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
-    async torrentioStreams(id: string, episode?: number) {
+  async torrentioStreams(id: string, episode?: number) {
     const item = lib.get(id);
     const streams = await torrentioStreams(item, settings.torrentioManifestUrl || TORRENTIO_MANIFEST, settings.tmdbKey, episode);
-      await mkdir(path.join(cacheDir(), "torrents"), { recursive: true });
-      const playable = [];
-      for (const stream of streams) {
-        const token = randomUUID();
-        if (stream.url) {
-          remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
-          playable.push({ ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url });
-        } else if (stream.infoHash) {
-          pendingTorrents.set(token, { infoHash: stream.infoHash, sources: stream.sources, fileIdx: stream.fileIdx });
-          playable.push({ ...stream, url: `app://local/torrent/${token}` });
-        }
+    await mkdir(path.join(cacheDir(), "torrents"), { recursive: true });
+    const playable = [];
+    for (const stream of streams) {
+      const token = randomUUID();
+      if (stream.url) {
+        remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
+        playable.push({ ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url });
+      } else if (stream.infoHash) {
+        pendingTorrents.set(token, { infoHash: stream.infoHash, sources: stream.sources, fileIdx: stream.fileIdx });
+        playable.push({ ...stream, url: `app://local/torrent/${token}` });
       }
-      return playable;
+    }
+    return playable;
   },
   async openUrl(url: string) { if (/^(https?|steam):\/\//i.test(url)) await shell.openExternal(url); },
   openLibraryDir: () => shell.openPath(settings.libraryDir),
