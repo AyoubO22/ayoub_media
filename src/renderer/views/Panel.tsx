@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Globe, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
+import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Globe, Heart, Image, Link, LoaderCircle, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
@@ -27,6 +27,8 @@ export function Panel() {
 function Sheet({ item }: { item: Item }) {
   const { open, play, run, toast } = useStore();
   const [modal, setModal] = useState<"" | "ligne" | "infos" | "catalogue" | "url" | "supprimer">("");
+  const [streaming, setStreaming] = useState(false);
+  const [streamSlow, setStreamSlow] = useState(false);
   const set = (patch: Partial<Item>) => void run(api.update(item.id, patch));
   const file = nextFile(item);
   // Les anciennes versions plaçaient les vidéos ani-cli dans un dossier de cache temporaire.
@@ -60,7 +62,25 @@ function Sheet({ item }: { item: Item }) {
             <Stars value={item.rating} onChange={(rating) => set({ rating })} size={28} />
             <div className="acts">
             {file && !legacyAniCache && <button className="primary big" onClick={() => play({ item: item.id, file: file.id })}><Play size={18} fill="currentColor" /> {file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? file.label : ""}</button>}
-            {item.kind === "anime" && <button className="primary big" onClick={async () => { const p = await run(api.streamAnime(item.id, file?.id)); if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming" } }); }}><Play size={18} /> Regarder en streaming</button>}
+            {item.kind === "anime" && <>
+              <button className="primary big stream-start" disabled={streaming} aria-busy={streaming} onClick={async () => {
+                setStreaming(true);
+                setStreamSlow(false);
+                const timer = window.setTimeout(() => setStreamSlow(true), 8_000);
+                try {
+                  const p = await run(api.streamAnime(item.id, file?.id));
+                  if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming" } });
+                } finally {
+                  clearTimeout(timer);
+                  setStreaming(false);
+                  setStreamSlow(false);
+                }
+              }}>{streaming ? <LoaderCircle className="stream-spin" size={18} /> : <Play size={18} />} {streaming ? "Connexion au flux…" : "Regarder en streaming"}</button>
+              {streaming && <div className="stream-wait" role="status" aria-live="polite">
+                <div className="stream-wait-head"><span className="stream-pulse" /><span><b>{streamSlow ? "La source prend son temps" : "Recherche de la source vidéo"}</b><small>{streamSlow ? "Toujours en attente de la réponse du serveur…" : "Préparation du lecteur, ça peut prendre quelques secondes"}</small></span><span className="stream-tag">EN COURS</span></div>
+                <div className="stream-track" aria-hidden="true"><i /></div>
+              </div>}
+            </>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
