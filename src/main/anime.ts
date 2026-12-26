@@ -1,18 +1,31 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { access, mkdtemp, readdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { spawn } from "node:child_process";
 
 const exec = promisify(execFile);
 
+async function aniCliPath(): Promise<string> {
+  const command = process.platform === "win32" ? "where" : "which";
+  const candidates = ["/opt/homebrew/bin/ani-cli", "/usr/local/bin/ani-cli", "/usr/bin/ani-cli"];
+  try {
+    const found = (await exec(command, ["ani-cli"])).stdout.trim().split(/\r?\n/).filter(Boolean);
+    candidates.unshift(...found);
+  } catch { /* L'application macOS n'hérite pas toujours du PATH du Terminal. */ }
+  for (const candidate of [...new Set(candidates)]) {
+    try { await access(candidate); return candidate; } catch { /* emplacement absent */ }
+  }
+  throw new Error("ani-cli n'est pas installé. Installe-le puis réessaie.");
+}
+
 /** Télécharge l'épisode demandé avec ani-cli pour le passer au lecteur intégré. */
 export async function downloadWithAniCli(title: string, episode: number | undefined, cache: string) {
-  const command = process.platform === "win32" ? "where" : "which";
-  try { await exec(command, ["ani-cli"]); } catch { throw new Error("ani-cli n'est pas installé. Installe-le puis réessaie."); }
+  const aniCli = await aniCliPath();
   const dir = await mkdtemp(path.join(cache, "ani-cli-"));
   const args = ["--download", "--select-nth", "1", ...(episode === undefined ? [] : ["--episode", String(episode)]), title];
-  const child = spawn("ani-cli", args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ANI_CLI_MODE: "sub", ANI_CLI_DOWNLOAD_DIR: dir } });
+  const pathEnv = ["/opt/homebrew/bin", "/usr/local/bin", process.env.PATH].filter(Boolean).join(path.delimiter);
+  const child = spawn(aniCli, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, PATH: pathEnv, ANI_CLI_MODE: "sub", ANI_CLI_DOWNLOAD_DIR: dir } });
   let error = "";
   child.stderr?.on("data", (d) => { error += String(d); });
   await new Promise<void>((resolve, reject) => {
