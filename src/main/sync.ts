@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { readerFor } from "../shared/kinds.ts";
-import { CHUNK, type BookText, type SyncData, type SyncState } from "../shared/sync.ts";
+import { CHUNK, STRANGER, chunkName, langOf, stranger, type BookText, type SyncData, type SyncState } from "../shared/sync.ts";
 import { epubOverlay } from "./archive.ts";
 import * as ff from "./ffmpeg.ts";
 import { download } from "./http.ts";
@@ -46,12 +46,17 @@ export class Sync {
     const audio = this.audio(item);
     const d = await this.data(item, file);
     if (!audio.length) return { state: d ? "integre" : "sans", usable: Boolean(d), part: 1 };
-    if (d?.complete) return { state: "pret", usable: true, part: 1 };
+    if (d?.complete) {
+      const found = Object.values(d.sections).flat().length, all = Object.values(d.counts ?? {}).reduce((n, x) => n + x, 0);
+      const seconds = found < all / 5 ? (await Promise.all(audio.map((f) => ff.probe(f.path).then((p) => p.duration, () => 0)))).reduce((n, x) => n + x, 0) : 0;
+      if (!stranger(d, seconds)) return { state: "pret", usable: true, part: 1 };
+      return { state: "pause", usable: false, part: 1, model: !existsSync(this.model), error: STRANGER };
+    }
     let have = 0, all = 0;
     for (const f of audio) {
       try {
         all += Math.ceil((await ff.probe(f.path)).duration / CHUNK);
-        have += (await readdir(await this.kept(f.path)).catch(() => [])).filter((n) => n.endsWith(".json")).length;
+        have += new Set((await readdir(await this.kept(f.path)).catch(() => [])).filter((n) => n.endsWith(".json")).map((n) => parseInt(n))).size;
       } catch { /* disque débranché */ }
     }
     return { state: have ? "pause" : "absent", usable: Boolean(d), part: all ? Math.min(1, have / all) : 0, model: !existsSync(this.model), error: this.errors.get(file) };
@@ -97,7 +102,8 @@ export class Sync {
       const { duration } = await ff.probe(p), dir = await this.kept(p);
       if (!duration) throw new Error(`Durée inconnue : ${path.basename(p)}`);
       parts.push({ id: f.id, path: p, duration, dir });
-      missing ||= (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json")).length < Math.ceil(duration / CHUNK);
+      const have = new Set(await readdir(dir).catch(() => [])), lang = langOf(book);
+      for (let n = 0; n * CHUNK < duration; n++) missing ||= !have.has(chunkName(n, lang, book.lang));
     }
     if (missing && !existsSync(this.model)) {
       this.tell({ phase: "modele", part: 0 });

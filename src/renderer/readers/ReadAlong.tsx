@@ -47,6 +47,7 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
     load();
     const off = bridge.on((name, e) => {
       if (name !== "sync" || e.item !== item.id || e.file !== file.id || !e.state) return;
+      if (e.state.error && e.state.state !== "encours") toast(e.state.error, true);
       setState((old) => {
         // de nouvelles pages sont prêtes : à relire à chaque étape, pas à chaque pour cent
         if (e.state.usable && (e.state.state !== "encours" || !old?.usable || Math.floor(e.state.part * 20) !== Math.floor(old.part * 20))) load();
@@ -173,6 +174,12 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
     setPreparing(false);
   };
 
+  // il écoute ce livre, texte ouvert, sans surlignage : dire une fois qu'il faut lancer l'analyse
+  const hears = listening?.item === item.id, offered = useRef(false);
+  useEffect(() => {
+    if (hears && !data && !offered.current && (state?.state === "absent" || state?.state === "pause")) { offered.current = true; setPop(true); }
+  }, [hears, data, state?.state]);
+
   const pct = Math.floor((state?.part ?? 0) * 100);
   const busy = state?.state === "encours";
   const ui = !state || state.state === "sans" ? null : (
@@ -181,7 +188,7 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
       {active && <button aria-pressed={follow} title={follow ? "La page suit la voix" : "Revenir au passage lu"} onClick={() => setFollow(!follow)}><LocateFixed size={16} /> {follow ? "Suivi" : "Suivre la voix"}</button>}
       {!["integre", "pret"].includes(state.state) && (
         <div className="ra">
-          <button aria-expanded={pop} onClick={() => setPop(!pop)}><Sparkles size={16} /> {busy ? (state.phase === "modele" ? `Téléchargement ${pct} %` : `Analyse ${pct} %`) : state.state === "pause" ? "Reprendre l'analyse" : "Lire et écouter"}</button>
+          <button aria-expanded={pop} onClick={() => setPop(!pop)}><Sparkles size={16} /> {busy ? (state.phase === "modele" ? `Téléchargement ${pct} %` : `Analyse ${pct} %`) : state.state === "pause" ? "Reprendre l'analyse" : "Préparer le surlignage"}</button>
           {pop && (
             <div className="ra-pop" role="dialog" aria-label="Lire en écoutant">
               <h2>Lire en écoutant</h2>
