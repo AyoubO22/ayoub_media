@@ -30,7 +30,7 @@ import * as ff from "./ffmpeg.ts";
 import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
-import { TorrentEngine, type TorrentSession } from "./torrents.ts";
+import type { TorrentEngine, TorrentSession } from "./torrents.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -77,7 +77,14 @@ async function saveSettings(patch: Partial<Settings>) {
 let lib: Library;
 let win: BrowserWindow | null = null;
 const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean; torrent?: never } | { torrent: TorrentSession }>();
-const torrentEngine = new TorrentEngine();
+let torrentEngine: TorrentEngine | null = null;
+const getTorrentEngine = async () => {
+  if (!torrentEngine) {
+    const module = await import("./torrents.ts");
+    torrentEngine = new module.TorrentEngine();
+  }
+  return torrentEngine;
+};
 const pendingTorrents = new Map<string, { infoHash: string; sources?: string[]; fileIdx?: number }>();
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
@@ -680,13 +687,14 @@ async function handle(req: Request): Promise<Response> {
         return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
       }
       case "torrent": {
-        let session = torrentEngine.get(parts[1]);
+        const engine = await getTorrentEngine();
+        let session = engine.get(parts[1]);
         if (!session) {
           const pending = pendingTorrents.get(parts[1]);
           if (pending) {
             pendingTorrents.delete(parts[1]);
-            session = await torrentEngine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"));
-            torrentEngine.add(parts[1], session);
+            session = await engine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"));
+            engine.add(parts[1], session);
           }
         }
         if (!session) return new Response("Torrent expiré.", { status: 404 });
@@ -782,7 +790,7 @@ app.on("before-quit", (e) => {
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
-  void lib.flush().then(async () => { await torrentEngine.closeAll(); flushed = true; app.quit(); });
+  void lib.flush().then(async () => { if (torrentEngine) await torrentEngine.closeAll(); flushed = true; app.quit(); });
 });
 
 void app.whenReady().then(async () => {
