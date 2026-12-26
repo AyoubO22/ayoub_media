@@ -158,7 +158,15 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
 
   const online = async (lang: string, asked: boolean) => {
     if (remoteUrl) {
-      toast(remoteSubtitle ? "Les sous-titres fournis par ani-cli sont déjà chargés." : "La recherche OpenSubtitles nécessite un fichier local rattaché à la fiche.", !remoteSubtitle);
+      if (remoteSubtitle) toast("Les sous-titres fournis par ani-cli sont déjà chargés.");
+      else {
+        setSeeking(true);
+        const p = await run(api.findRemoteSubtitle(item.id, file.season, file.episode, lang, asked));
+        setSeeking(false);
+        if (!p) { if (asked) toast("Aucun sous-titre français trouvé sur OpenSubtitles."); return; }
+        setExtra((x) => [...x.filter((y) => y.id !== p.id), { id: p.id, title: p.title }]);
+        setSub(p.id);
+      }
       return;
     }
     setSeeking(true);
@@ -229,7 +237,8 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     if (!sub) return;
     let live = true;
     setSubBusy(true);
-    void run(api.subtitle(item.id, file.id, sub)).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); else setSub(""); } });
+    const load = remoteUrl && sub.startsWith("f") ? api.remoteSubtitleFile(sub) : api.subtitle(item.id, file.id, sub);
+    void run(load).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); else setSub(""); } });
     return () => { live = false; };
   }, [sub]);
 

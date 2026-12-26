@@ -69,7 +69,7 @@ function Sheet({ item }: { item: Item }) {
                 const timer = window.setTimeout(() => setStreamSlow(true), 8_000);
                 try {
                   const p = await run(api.streamAnime(item.id, file?.id));
-                  if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming" } });
+                  if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming", episode: p.episode } });
                 } finally {
                   clearTimeout(timer);
                   setStreaming(false);

@@ -14,7 +14,7 @@ import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
 import { whereToWatch } from "./watch.ts";
 import { streamWithAniCli } from "./anime.ts";
-import { findSubtitle } from "./opensubtitles.ts";
+import { findSubtitle, findSubtitleByTitle } from "./opensubtitles.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
@@ -466,6 +466,17 @@ const api = {
     if (!file) throw new Error("Ce fichier n'est plus rattaché à la fiche.");
     const p = await findSubtitle(await filePath(id, fileId), item, file, lang, settings.openSubtitlesKey, cacheDir(), again);
     return p && { id: `f${p}` };
+  },
+  async findRemoteSubtitle(id: string, season: number | undefined, episode: number | undefined, lang: string, again?: boolean) {
+    const item = lib.get(id);
+    const p = await findSubtitleByTitle(item, { id: "remote", path: "", label: "Streaming", season, episode }, lang, settings.openSubtitlesKey, cacheDir(), again);
+    return p && { id: `f${p}`, title: `${lang.toUpperCase()}, OpenSubtitles` };
+  },
+  async remoteSubtitleFile(subId: string) {
+    if (!subId.startsWith("f")) throw new Error("Sous-titre distant invalide.");
+    const p = subId.slice(1), root = path.join(cacheDir(), "opensubtitles") + path.sep;
+    if (!p.startsWith(root)) throw new Error("Sous-titre distant refusé.");
+    return ff.subtitles("", subId, cacheDir());
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
     async torrentioStreams(id: string, episode?: number) {
