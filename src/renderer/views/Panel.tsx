@@ -8,7 +8,7 @@ import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog, Field, Stars, frDate, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
-import { OnlineDialog } from "./Online.tsx";
+import { OnlineDialog, TorrentioDialog } from "./Online.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
 export function Panel() {
@@ -26,7 +26,7 @@ export function Panel() {
 
 function Sheet({ item }: { item: Item }) {
   const { open, play, run, toast } = useStore();
-  const [modal, setModal] = useState<"" | "ligne" | "infos" | "catalogue" | "url" | "supprimer">("");
+  const [modal, setModal] = useState<"" | "ligne" | "torrentio" | "infos" | "catalogue" | "url" | "supprimer">("");
   const [streaming, setStreaming] = useState(false);
   const [streamSlow, setStreamSlow] = useState(false);
   const set = (patch: Partial<Item>) => void run(api.update(item.id, patch));
@@ -82,6 +82,7 @@ function Sheet({ item }: { item: Item }) {
               </div>}
             </>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
+            {(item.kind === "film" || item.kind === "serie") && <button className="primary big" onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
             </div>
@@ -115,6 +116,7 @@ function Sheet({ item }: { item: Item }) {
         {item.source?.url && <button className="link" onClick={() => void run(api.openUrl(item.source!.url!))}>Voir la page d'origine <ExternalLink size={13} /></button>}
       </div>
       {modal === "ligne" && <OnlineDialog item={item} onClose={() => setModal("")} />}
+      {modal === "torrentio" && <TorrentioDialog item={item} onClose={() => setModal("")} />}
       {modal === "infos" && <Infos item={item} onClose={() => setModal("")} />}
       {modal === "catalogue" && <Rematch item={item} onClose={() => setModal("")} />}
       {modal === "url" && <CoverUrl item={item} onClose={() => setModal("")} />}
