@@ -114,7 +114,10 @@ export interface Online { places: Place[]; all: string; country: string; failed:
 export interface TorrentioStream {
   name?: string;
   title?: string;
-  url: string;
+  url?: string;
+  infoHash?: string;
+  fileIdx?: number;
+  sources?: string[];
   behaviorHints?: { bingeGroup?: string; filename?: string };
 }
 export interface Trophies { earned: number; total: number; platinum?: boolean; story?: boolean }

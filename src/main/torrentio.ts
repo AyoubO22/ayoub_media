@@ -36,5 +36,5 @@ export async function torrentioStreams(item: Item, manifestUrl: string, tmdbKey:
   const type = item.kind === "film" ? "movie" : "series";
   const url = `${manifestRoot(manifestUrl)}/stream/${type}/${encodeURIComponent(streamId(item, imdb, episode))}.json`;
   const data = await getJson<{ streams?: TorrentioStream[] }>(url);
-  return (data.streams ?? []).filter((s) => /^https?:\/\//i.test(s.url));
+  return (data.streams ?? []).filter((s) => /^https?:\/\//i.test(s.url ?? "") || /^[a-f\d]{40}$/i.test(s.infoHash ?? ""));
 }

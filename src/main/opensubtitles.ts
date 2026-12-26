@@ -88,3 +88,28 @@ export async function findSubtitle(file: string, item: Item, media: MediaFile, l
   await rename(`${kept}.tmp`, kept);
   return kept;
 }
+
+/** Recherche pour un flux distant (ani-cli) : aucun fichier local n'est disponible pour calculer l'empreinte. */
+export async function findSubtitleByTitle(item: Item, media: MediaFile, lang: string, key: string, cache: string, again = false): Promise<string | null> {
+  const dir = path.join(cache, "opensubtitles");
+  const identity = JSON.stringify({ item: item.id, title: item.title, originalTitle: item.originalTitle, year: item.year, season: media.season, episode: media.episode, lang });
+  const base = path.join(dir, `${createHash("sha1").update(identity).digest("hex")}`), kept = `${base}.srt`, none = `${base}.rien`;
+  if (await stat(kept).then(() => true, () => false)) return kept;
+  if (!again && Date.now() - Number(await readFile(none, "utf8").catch(() => 0)) < DAY) return null;
+  if (!key.trim()) throw new Error("Ajoute ta clé OpenSubtitles dans les Réglages.");
+  await mkdir(dir, { recursive: true });
+  const w = wanted(item, media), place = { languages: lang, season_number: w.season, episode_number: w.episode };
+  let id: number | undefined;
+  if (w.film || w.episode !== undefined) {
+    if (!id && w.tmdb) id = choose(await search(key, { ...place, [w.film ? "tmdb_id" : "parent_tmdb_id"]: w.tmdb }), w);
+    for (const t of w.titles) if (!id) id = choose(await search(key, { ...place, query: t.replace(/'/g, " ") }), w);
+  }
+  if (!id) { await writeFile(none, String(Date.now())); return null; }
+  const d = await call("download", key, { method: "POST", body: JSON.stringify({ file_id: id, sub_format: "srt" }) });
+  if (!/^https:\/\//i.test(d.link ?? "")) throw new Error("OpenSubtitles n'a pas donné de fichier à télécharger.");
+  const raw = Buffer.from(await (await request(d.link)).arrayBuffer());
+  if (raw.length > 5_000_000 || !raw.includes("-->")) throw new Error("Le sous-titre reçu est illisible.");
+  await writeFile(`${kept}.tmp`, raw);
+  await rename(`${kept}.tmp`, kept);
+  return kept;
+}
