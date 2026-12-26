@@ -47,6 +47,7 @@ export function useReadAlong({ item, file, box, book, rend, jump }: { item: Item
     load();
     const off = bridge.on((name, e) => {
       if (name !== "sync" || e.item !== item.id || e.file !== file.id || !e.state) return;
+      if (e.state.error && e.state.state !== "encours") toast(e.state.error, true);
       setState((old) => {
         // de nouvelles pages sont prêtes : à relire à chaque étape, pas à chaque pour cent
         if (e.state.usable && (e.state.state !== "encours" || !old?.usable || Math.floor(e.state.part * 20) !== Math.floor(old.part * 20))) load();

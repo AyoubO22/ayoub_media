@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { FilePosition, FoundFile, Item, Kind } from "../shared/types.ts";
-import { KINDS, bookProgress, norm } from "../shared/kinds.ts";
+import { KINDS, bookProgress, norm, readerFor } from "../shared/kinds.ts";
 
 export function serialize(item: Item): string {
   const { review, ...meta } = item;
@@ -47,6 +47,14 @@ export const today = () => {
 
 const byOrder = (a: { season?: number; episode?: number; path: string }, b: typeof a) =>
   (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || a.path.localeCompare(b.path, "fr", { numeric: true });
+/** Audiolivre découpé avec le numéro de piste en fin de nom (« Title_and_Intro_0 », « Chapter_1_1 ») : l'alphabet mettrait l'intro après les chapitres. */
+export function arrange<T extends { season?: number; episode?: number; path: string }>(files: T[]): T[] {
+  const out = [...files].sort(byOrder), audio = out.filter((f) => readerFor(f.path) === "audio");
+  const names = audio.map((f) => path.basename(f.path).replace(/\.[^.]+$/, "")), track = names.map((n) => Number(/[\s_-](\d{1,4})$/.exec(n)?.[1] ?? NaN));
+  if (audio.length < 2 || track.some(Number.isNaN) || new Set(track).size < track.length || names.some((n) => /^\d/.test(n)) || new Set(audio.map((f) => path.dirname(f.path))).size > 1) return out;
+  const sorted = audio.map((f, i) => ({ f, n: track[i] })).sort((a, b) => a.n - b.n);
+  return out.map((f) => (readerFor(f.path) === "audio" ? sorted.shift()!.f : f));
+}
 
 export class Library {
   items = new Map<string, Item>();
@@ -72,6 +80,7 @@ export class Library {
         const file = path.join(dir, name);
         try {
           const item = parse(await readFile(file, "utf8"));
+          item.files = arrange(item.files);
           // le nom et le dossier du fichier font foi
           item.id = name.slice(0, -3);
           item.kind = k.id;
@@ -156,7 +165,7 @@ export class Library {
     const item = this.get(id);
     const have = new Set(item.files.map((f) => f.path));
     const added = files.filter((f) => !have.has(f.path)).map((f) => ({ ...f, id: randomUUID().slice(0, 8) }));
-    return this.update(id, { files: [...item.files, ...added].sort(byOrder) });
+    return this.update(id, { files: arrange([...item.files, ...added]) });
   }
 
   /** Position de lecture, avec le statut et l'avancement qui en découlent. */
