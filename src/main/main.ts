@@ -303,7 +303,7 @@ const api = {
   },
   async tvdbCheck() { await tvdbCheck(settings); return true; },
   search: (kind: Kind, q: string) => search(kind, q, settings),
-  zlibSearch: (q: string): Promise<ZlibBook[]> => searchZlib(q),
+  zlibSearch: (q: string, language?: string): Promise<ZlibBook[]> => searchZlib(q, language),
   async zlibDownload(id: string) {
     const file = await downloadZlib(id, settings.libraryDir);
     const meta = await epubInfo(file).catch(() => null);

@@ -25,10 +25,12 @@ async function command(args: string[]) {
 }
 
 /** Recherche uniquement les EPUB, dans le CLI officiel déjà connecté localement. */
-export async function searchZlib(query: string): Promise<ZlibBook[]> {
+export async function searchZlib(query: string, language = "french"): Promise<ZlibBook[]> {
   const q = query.trim();
   if (q.length < 2) return [];
-  const { stdout } = await command(["search", q, "--ext", "epub", "--json", "--count", "12"]);
+  const args = ["search", q, "--ext", "epub", "--json", "--count", "30"];
+  if (language) args.push("--language", language);
+  const { stdout } = await command(args);
   let data: unknown;
   try { data = JSON.parse(stdout); } catch { throw new Error("zlib a renvoyé une réponse de recherche illisible."); }
   const books = (data as { books?: unknown })?.books;
