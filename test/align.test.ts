@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { alignBook, heardWords } from "../src/main/align.ts";
 import { clock, epubOverlay } from "../src/main/archive.ts";
-import type { BookText } from "../src/shared/sync.ts";
+import { chunkName, langOf, stranger, type BookText } from "../src/shared/sync.ts";
 // @ts-ignore fixture en JavaScript
 import { makeOverlay } from "./audiobook.mjs";
 
@@ -73,4 +73,18 @@ test("synchronisation fournie par l'EPUB", async (t) => {
   const o = (await epubOverlay(path.join(dir, "q.epub")))!;
   assert.deepEqual(o.audio, ["OEBPS/audio/quai.mp3"]);
   assert.deepEqual(o.sections[1][2], { id: "f3", n: 0, s: 18, e: 21 });
+});
+
+test("la langue vient du texte, pas de l'étiquette de l'EPUB", () => {
+  const en = "I would have lived in peace but my enemies brought me war and the men of the city have not seen it", fr = "Je suis dans la maison avec les enfants et elle ne vient pas pour nous mais il est sur le toit";
+  const book = (lang: string, s: string): BookText => ({ lang, sections: [{ index: 0, sentences: Array(60).fill(s) }] });
+  assert.deepEqual([langOf(book("fr", en)), langOf(book("en-US", fr)), langOf(book("und", en)), langOf(book("", "Bonjour")), langOf({ lang: "und", sections: [] })], ["en", "fr", "en", "auto", "auto"]);
+  assert.deepEqual([chunkName(3, "en", "en-US"), chunkName(3, "en", "fr"), chunkName(3, "auto", "")], ["3.json", "3-en.json", "3.json"]);
+});
+test("un audio qui ne dit pas ce livre est signalé, un livre juste ne l'est pas", () => {
+  const a = novel(1500, 0.25), other = a.sentences.map((s) => s.replace(/mot/g, "word"));
+  const go = (sentences: string[]) => alignBook({ lang: "fr", sections: [{ index: 0, sentences }] }, [{ id: "a", duration: a.duration }], heardWords(a.tokens, 0), true);
+  assert.equal(stranger(go(a.sentences), a.duration), false);
+  assert.equal(stranger(go(other), a.duration), true);
+  assert.equal(stranger(go(other), 170), false); // trop court pour juger
 });

@@ -84,7 +84,7 @@ export function groupFiles(paths: string[], root: Root, items: Iterable<Item>): 
       const album = parseTitle(path.basename(path.dirname(p)));
       const own = name.slice(0, -(ext.length + 1));
       const inFolder = path.dirname(rel) !== ".";
-      put("livre", inFolder && ext !== "m4b" ? album.title : parseTitle(own).title, album.year, { path: p, label: own });
+      put("livre", inFolder && ext !== "m4b" ? album.title : parseTitle(own).title, album.year, { path: p, label: own.replace(/_+/g, " ").trim() });
     }
   }
   return [...groups.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title, "fr"));

@@ -410,7 +410,13 @@ try {
     const id = (ext) => i.files.find((f) => f.path.endsWith(ext)).id;
     await page.locator(".files .file", { hasText: /epub/i }).first().click();
     await page.frameLocator(".epub-box iframe").first().getByText("Tous droits réservés").waitFor();
-    await page.locator(".ra > button").click();
+    // écouter le livre, texte ouvert : l'app propose d'elle-même de préparer le surlignage
+    assert.equal(await page.locator(".ra-pop").count(), 0);
+    await closeReader(); await page.locator(".files .file", { hasText: /Le Carnet 1/ }).click();
+    await until("écoute", async () => (await snd())?.t > 0.3);
+    await openSheet("Livres", "Le Carnet"); await page.locator(".files .file", { hasText: /epub/i }).first().click();
+    await page.locator(".ra-pop").waitFor(); await page.getByRole("button", { name: process.platform === "darwin" ? "Préparer le surlignage" : "Reprendre l'analyse" }).waitFor();
+    await page.getByRole("button", { name: "Arrêter l'écoute" }).click();
     await shot("14-voix-avant");
     const began = Date.now();
     await page.getByRole("button", { name: /Analyser l'audiolivre|^Reprendre$/ }).click();

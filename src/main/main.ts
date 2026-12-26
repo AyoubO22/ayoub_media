@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings } from "../shared/types.ts";
+import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings, ZlibBook } from "../shared/types.ts";
 import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
@@ -27,6 +27,7 @@ import { tvdbCheck } from "./tvdb.ts";
 import { rankOf } from "../shared/episodes.ts";
 import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
+import { downloadZlib, searchZlib } from "./zlib.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -302,6 +303,20 @@ const api = {
   },
   async tvdbCheck() { await tvdbCheck(settings); return true; },
   search: (kind: Kind, q: string) => search(kind, q, settings),
+  zlibSearch: (q: string): Promise<ZlibBook[]> => searchZlib(q),
+  async zlibDownload(id: string) {
+    const file = await downloadZlib(id, settings.libraryDir);
+    const meta = await epubInfo(file).catch(() => null);
+    const title = meta?.title?.trim() || path.basename(file, path.extname(file));
+    const isbn = meta?.isbn;
+    const creator = meta?.creator;
+    const existing = [...lib.items.values()].find((i) => i.kind === "livre" && ((isbn && i.isbn === isbn) || (norm(i.title) === norm(title) && (!creator || norm(i.creator ?? "") === norm(creator)))));
+    const item = existing ?? await lib.create({ kind: "livre", title, creator, isbn, status: "envie" });
+    await lib.addFiles(item.id, [{ path: file, label: path.basename(file) }]);
+    void coverFromFile(item.id);
+    const updated = lib.get(item.id);
+    return { item: updated, file: updated.files.find((f) => f.path === file)! };
+  },
   async addFromCatalog(kind: Kind, r: CatalogResult, status: Item["status"]) {
     const full = await details(r, settings);
     const item = await lib.create({ ...fromCatalog(full), kind, title: full.title, status, startedAt: status === "encours" ? today() : undefined });

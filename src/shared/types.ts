@@ -77,6 +77,8 @@ export interface CatalogResult {
   steamId?: string;
 }
 
+export interface ZlibBook { id: string; title: string; creator?: string; year?: string; language?: string; size?: number; isbn?: string }
+
 export interface Root {
   path: string;
   /** type imposé, ou "auto" */

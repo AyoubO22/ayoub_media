@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Library } from "../src/main/library.ts";
+import { Library, arrange } from "../src/main/library.ts";
 import { bookProgress } from "../src/shared/kinds.ts";
 
 test("cycle complet d'une fiche", async (t) => {
@@ -59,4 +59,11 @@ test("livre avec ebook et audiolivre", async (t) => {
   await lib.addTime(b.id, "readTime", 40.4);
   it = await lib.addTime(b.id, "readTime", 20);
   assert.deepEqual(Object.values(it.readTime!), [60]);
+});
+
+test("audiolivre numéroté en fin de nom : l'intro d'abord, puis les chapitres dans l'ordre", () => {
+  const names = ["Red_Chapter_10_10", "Red_Chapter_1_1", "Red_Chapter_2_2", "Red_Title_and_Intro_0"], files = (l: string[]) => l.map((n) => ({ path: `/x/${n}.mp3` }));
+  assert.deepEqual(arrange([{ path: "/x/a.epub" }, ...files(names)]).map((f) => f.path.slice(3)), ["a.epub", "Red_Title_and_Intro_0.mp3", "Red_Chapter_1_1.mp3", "Red_Chapter_2_2.mp3", "Red_Chapter_10_10.mp3"]);
+  // un numéro en tête garde la priorité
+  assert.deepEqual(arrange(files(["02 Partie 1", "01 Partie 2"])).map((f) => f.path), ["/x/01 Partie 2.mp3", "/x/02 Partie 1.mp3"]);
 });
