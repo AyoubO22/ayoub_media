@@ -82,7 +82,7 @@ function Sheet({ item }: { item: Item }) {
               </div>}
             </>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
-            {(item.kind === "film" || item.kind === "serie") && <button className="primary big" onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}
+            {(item.kind === "film" || item.kind === "serie") && <button className="primary big streaming-start" onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
             </div>
