@@ -207,12 +207,22 @@ export class Library {
   }
 
   /** Le disque a changé de nom ou de place : on remplace le début des chemins. */
-  async relocate(from: string, to: string): Promise<number> {
+  relocate(from: string, to: string): Promise<number> { return this.repath((p) => (p.startsWith(`${from}/`) ? to + p.slice(from.length) : null)); }
+  /** Change les chemins qui le demandent. Un fichier déjà rattaché à sa nouvelle place rejoint l'ancien, qui garde son avancement. */
+  async repath(next: (p: string) => string | null): Promise<number> {
     let n = 0;
     for (const item of [...this.items.values()]) {
-      if (!item.files.some((f) => f.path.startsWith(`${from}/`))) continue;
-      const files = item.files.map((f) => (f.path.startsWith(`${from}/`) ? (n++, { ...f, path: to + f.path.slice(from.length) }) : f));
-      await this.update(item.id, { files });
+      const to = item.files.map((f) => next(f.path));
+      if (!to.some(Boolean)) continue;
+      const moved = item.files.flatMap((f, i) => (to[i] ? [{ ...f, path: to[i]! }] : []));
+      n += moved.length;
+      const at = new Map(moved.map((f) => [f.path, f]));
+      const rest = item.files.filter((f, i) => {
+        const old = to[i] ? undefined : at.get(f.path);
+        if (old && f.position && (!old.position || f.position.at > old.position.at)) old.position = f.position;
+        return !to[i] && !old;
+      });
+      await this.update(item.id, { files: arrange([...rest, ...at.values()]) });
     }
     return n;
   }
