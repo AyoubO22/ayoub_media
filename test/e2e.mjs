@@ -305,6 +305,8 @@ try {
     const pct = async () => parseInt(await page.locator(".rb-pct").innerText());
     await frame().getByText("Chapitre 1").waitFor();
     assert.equal(await page.evaluate(() => window.PWNED), undefined);
+    // la pochette s'est posée sur la page puis a disparu, sans rien laisser de caché
+    await until("pochette devenue page", async () => page.evaluate(() => !document.querySelector(".book-fly, .reader.arriving") && [...document.querySelectorAll(".cover")].every((n) => n.style.visibility !== "hidden")));
     await page.waitForTimeout(900); await shot("08-epub");
     // tout le livre défile d'un seul tenant, chapitre après chapitre
     await page.mouse.move(600, 400);

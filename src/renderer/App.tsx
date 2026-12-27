@@ -16,10 +16,13 @@ import { Back } from "./views/Online.tsx";
 import { AddDialog } from "./views/Add.tsx";
 import { VideoPlayer } from "./readers/Video.tsx";
 import { AudioPlayer } from "./readers/Audio.tsx";
-import { Opening } from "./readers/chrome.tsx";
 import { MangaReader } from "./readers/Manga.tsx";
-const PdfReader = lazy(() => import("./readers/Pdf.tsx"));
-const EpubReader = lazy(() => import("./readers/Epub.tsx"));
+import { groundOf } from "./readers/chrome.tsx";
+const pdf = () => import("./readers/Pdf.tsx"), epub = () => import("./readers/Epub.tsx");
+const PdfReader = lazy(pdf);
+const EpubReader = lazy(epub);
+// chargés au repos : le premier livre s'ouvre aussi vite que les suivants
+requestIdleCallback(() => { void pdf(); void epub(); }, { timeout: 4000 });
 
 const ICONS = { film: Clapperboard, serie: Tv, anime: Swords, manga: LibraryBig, livre: BookOpen, jeu: Gamepad2 };
 
@@ -66,13 +69,13 @@ function Reader() {
   const i = item.files.indexOf(file);
   const next = item.files[i + 1];
   const props = { item, file, remoteUrl: playing.remoteUrl, remoteSubtitle: playing.remoteSubtitle, remoteReferer: playing.remoteReferer, remoteOrigin: playing.remoteOrigin, remoteHls: playing.remoteHls, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
+  const manga = type === "comic" || (type === "pdf" && item.kind === "manga");
   if (type === "external") return <External onOpen={() => { play(null); void run(api.openExternal(item.id, file.id)); }} />;
   return (
-    <div className="reader" key={file.id}>
+    <div className={type === "video" ? "reader" : "reader book"} style={type === "video" ? undefined : { "--sol": groundOf(manga) } as React.CSSProperties} key={file.id}>
       <Suspense fallback={null}>
-        {type === "video" ? <VideoPlayer {...props} /> : type === "comic" || (type === "pdf" && item.kind === "manga") ? <MangaReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
+        {type === "video" ? <VideoPlayer {...props} /> : manga ? <MangaReader {...props} /> : type === "pdf" ? <PdfReader {...props} /> : <EpubReader {...props} />}
       </Suspense>
-      {type !== "video" && <Opening item={item} />}
     </div>
   );
 }

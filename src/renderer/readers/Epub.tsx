@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { bookReady } from "../bookmotion.ts";
 import ePub, { EpubCFI, type Book, type NavItem } from "epubjs";
 import { Search } from "lucide-react";
 import { fileUrl } from "../api.ts";
@@ -76,7 +77,14 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
       if (part.current) { const p = part.current; part.current = 0; await jump(b.locations.cfiFromPercentage(p)); }
       if (on && here.current) report(here.current);
     })().catch((e) => { if (on) { toast(`EPUB illisible : ${e?.message ?? e}. Les livres protégés par un DRM ne s'ouvrent pas ici.`, true); onClose(); } });
-    return () => { on = false; book.current?.destroy(); book.current = null; };
+    return () => {
+      on = false;
+      const b = book.current;
+      book.current = null;
+      // fermé pendant le découpage : le chapitre en cours finit de se lire avant qu'on range le livre
+      (b?.locations as unknown as { q?: { stop(): void } } | undefined)?.q?.stop();
+      setTimeout(() => b?.destroy(), 1500);
+    };
   }, []);
 
   const here = useRef<Place | null>(null);
@@ -120,7 +128,7 @@ img, svg { max-width: 100% !important; max-height: ${text - 8}px !important; hei
     const v = new BookView(book.current, box.current!, (w, h) => sizes.current(w, h), dress, { move: (p) => live.current(p), touch: () => moved.current(), key: (key) => window.dispatchEvent(new KeyboardEvent("keydown", { key })) });
     rend.current = v;
     along.attach(v);
-    void v.show(cfi.current);
+    void v.show(cfi.current).then(bookReady, bookReady);
     return () => { v.close(); rend.current = null; };
   }, [ready]);
   // une nouvelle taille change la hauteur de tout ce qui précède : on revient à la ligne qu'on lisait

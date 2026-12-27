@@ -14,6 +14,18 @@ export function useTint() {
   const [paper, ink] = PAPER[real];
   return { tint, setTint, real, paper, ink, style: { "--paper": paper, "--inked": ink, colorScheme: real === "sombre" ? "dark" : "light" } as React.CSSProperties };
 }
+/** Le fond et l'encre d'un manga, au choix. */
+export const GROUND: Record<string, [string, string]> = { noir: ["#0b0b0d", "#ececef"], gris: ["#37383c", "#f2f2f4"], clair: ["#f1efea", "#1d1d1f"] };
+export const stored = <T,>(key: string, init: T): T => { try { return JSON.parse(localStorage.getItem(key)!) ?? init; } catch { return init; } };
+const tintNow = () => { const t = stored<Tint>("lecture-teinte", "auto"); return t === "auto" ? (document.documentElement.dataset.cfTheme === "light" ? "clair" : "sombre") : t; };
+/** Le papier de la page, connu avant que le lecteur soit chargé. */
+export function paperOf(manga: boolean) { const t = tintNow(); return manga ? "#f3f0ea" : t === "sombre" ? "#1e1e21" : PAPER[t][0]; }
+/** Le fond autour des pages, connu avant que le lecteur soit chargé. */
+export function groundOf(manga: boolean) {
+  if (manga) return GROUND[stored("bd-fond", "noir")]?.[0];
+  const real = tintNow();
+  return real === "sombre" ? "#09090a" : `color-mix(in srgb, ${PAPER[real][0]} 91%, #000)`;
+}
 export function Tints({ value, onChange }: { value: Tint; onChange(t: Tint): void }) {
   return <div className="tints" role="group" aria-label="Teinte">{([["auto", "Automatique"], ["clair", "Clair"], ["sepia", "Sépia"], ["sombre", "Sombre"]] as [Tint, string][]).map(([k, l]) =>
     <button key={k} aria-pressed={k === value} aria-label={l} title={l} onClick={() => onChange(k)} style={{ background: k === "auto" ? `linear-gradient(105deg, ${PAPER.sombre[0]} 50%, ${PAPER.clair[0]} 50%)` : PAPER[k][0], color: k === "auto" ? "transparent" : PAPER[k][1] }}>Aa</button>)}</div>;
@@ -103,10 +115,4 @@ export function Scrub({ value, steps, name, peek, onGo }: { value: number; steps
       {at !== null && card && <div className="scrub-card" style={{ top: `${p * 100}%` }}>{card.img && <img src={card.img} alt="" />}<header><b>{card.title}</b>{card.right && <span>{card.right}</span>}</header>{card.text && <p>{card.text}</p>}</div>}
     </div>
   );
-}
-
-/** La couverture s'ouvre une fois, à l'ouverture du livre. */
-export function Opening({ item }: { item: Item }) {
-  const [on, setOn] = useState(() => Boolean(item.cover) && !matchMedia("(prefers-reduced-motion: reduce)").matches);
-  return on ? <div className="opening" aria-hidden="true"><span onAnimationEnd={() => setOn(false)}><Cover item={item} /></span></div> : null;
 }

@@ -21,7 +21,7 @@ export function Panel() {
     return () => window.removeEventListener("keydown", esc);
   }, [Boolean(item)]);
   if (!item) return null;
-  return <aside className="panel" key={item.id} aria-label={`Fiche de ${item.title}`}><Sheet item={item} /></aside>;
+  return <aside className="panel" data-item={item.id} key={item.id} aria-label={`Fiche de ${item.title}`}><Sheet item={item} /></aside>;
 }
 
 function Sheet({ item }: { item: Item }) {
