@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
-import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings2, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings2, SkipForward, Tv, Volume2, VolumeX } from "lucide-react";
 import type { Track, VideoInfo } from "../../shared/types.ts";
-import { api, fileUrl } from "../api.ts";
+import { api, bridge, fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover } from "../ui.tsx";
 import { closeOr, toggleFull, useIdle, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
@@ -45,6 +45,7 @@ async function catchUp(v: HTMLVideoElement, by: number, live: () => boolean, res
 interface Look { color: string; back: string; edge: string; font: string; bold: string; low: number }
 const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", bold: "oui", low: 9 };
 const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
+const DUBBED = /(^|[^a-z])(vf|vff|vfq|vfi|truefrench|french)([^a-z]|$)/i;
 type Mode = "direct" | "copy" | "h264";
 
 export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle, remoteReferer, remoteOrigin, remoteHls }: ReaderProps) {
@@ -79,6 +80,9 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
   const [kept, setLook] = useStored<Partial<Look>>("allure-st", {});
   const look = { ...LOOK, ...kept };
   const [menu, setMenu] = useState<"" | "audio" | "sub" | "look" | "speed">("");
+  const [cast, setCast] = useState<{ state: "prepare" | "ready" | "play"; progress?: number; tv?: boolean; paused?: boolean; busy?: boolean } | null>(null);
+  const tvButton = useRef<HTMLButtonElement>(null);
+  const casting = useRef({ sent: "", picked: false, hold: 0 });
   const pos = usePosition(item, file, 10_000, undefined, Boolean(remoteUrl));
   const duration = info?.duration || (Number.isFinite(video.current?.duration) ? video.current!.duration : 0);
   const idle = useIdle(2600, paused || Boolean(menu) || !info?.hasVideo);
@@ -164,7 +168,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       if (!p) { if (asked && p === null) toast("Aucun sous-titre sûr pour cette vidéo sur OpenSubtitles."); return; }
       setExtra((x) => [...x.filter((y) => y.id !== p.id), { id: p.id, title: `${cap(names.of(lang)!)}, OpenSubtitles` }]);
       // trouvé tout seul : remplace ceux d'ani-cli, pas un choix fait entre-temps
-      setSub((s) => (asked || s === "remote" ? p.id : s));
+      setSub((s) => (asked || !s || s === "remote" ? p.id : s));
       return;
     }
     setSeeking(true);
@@ -186,7 +190,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
         setSub("remote");
         const wantSub = lang2(settings.subLang);
         if (wantSub && wantSub !== "en" && settings.openSubtitlesKey) void online(wantSub, false);
-      }
+      } else if (lang2(settings.subLang) && settings.openSubtitlesKey && !(lang2(settings.subLang) === "fr" && DUBBED.test(file.label) && !/vost/i.test(file.label))) void online(lang2(settings.subLang), false);
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
       void load("direct", 0, start);
@@ -205,7 +209,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
         setSub((list.find((s) => !/forc/i.test(s.title)) ?? list[0])?.id ?? "");
       }
       // rien dans ma langue, ni en sous-titres ni en audio : on cherche en ligne, sans déranger si rien n'est trouvé
-      const dubbed = wantSub === "fr" && /(^|[^a-z])(vf|vff|vfq|vfi|truefrench|french)([^a-z]|$)/i.test(file.path.split("/").at(-1)!) && !/vost/i.test(file.path);
+      const dubbed = wantSub === "fr" && DUBBED.test(file.path.split("/").at(-1)!) && !/vost/i.test(file.path);
       if (i.hasVideo && wantSub && settings.openSubtitlesKey && !dubbed && !i.audio.some((t) => lang2(t.lang) === wantSub) && !i.subs.some((t) => t.text && lang2(t.lang) === wantSub)) void online(wantSub, false);
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
@@ -232,11 +236,19 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     return () => { live = false; };
   }, [sub]);
 
-  const now = () => target ?? offsetRef.current + (video.current?.currentTime ?? 0);
-  const seek = (t: number) => {
+  const now = () => cast?.state === "play" ? time : target ?? offsetRef.current + (video.current?.currentTime ?? 0);
+  const seek = (t: number, force = false) => {
     const v = video.current;
     if (!v || !info) return;
     t = Math.max(0, Math.min(t, duration - 1));
+    if (cast && !force) {
+      if (cast.state !== "play") return;
+      setTime(t);
+      casting.current.hold = Date.now() + 3000; // la télé met un instant à suivre
+      clearTimeout(seekTimer.current);
+      seekTimer.current = window.setTimeout(() => void run(api.castSeek(t)), 250);
+      return;
+    }
     if (mode === "direct") { v.currentTime = t; setTime(t); return; }
     // un chargement encore en cours ne doit plus toucher à la position demandée
     turn.current++;
@@ -246,7 +258,47 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     clearTimeout(seekTimer.current);
     seekTimer.current = window.setTimeout(() => void load(mode, audio, t), 250);
   };
-  const toggle = () => { const v = video.current; if (v) { if (v.paused) void v.play().catch(() => {}); else v.pause(); } };
+  const startCast = async () => {
+    const v = video.current;
+    if (!v || cast) return;
+    const start = now();
+    v.pause();
+    setMenu("");
+    casting.current = { sent: castKey, picked: false, hold: 0 };
+    setCast({ state: "prepare", progress: 0 });
+    await run(api.castStart(item.id, file.id, { title: item.files.length > 1 || remoteUrl ? `${item.title}, ${file.label}` : item.title, start, audio, subs: castSubs() }, remoteUrl).catch((e) => { setCast(null); throw e; }));
+  };
+  const castSubs = () => {
+    const chosen = subs.find((s) => s.id === sub), name = chosen?.name ?? "";
+    // le décalage réglé ici suit sur la télé
+    return { cues: cues.map((c) => ({ ...c, start: c.start - delay, end: c.end - delay })), name, lang: lang2(chosen?.lang ?? "") || (/^Français/.test(name) ? "fr" : /^Anglais/.test(name) ? "en" : "") };
+  };
+  const castKey = useMemo(() => JSON.stringify([cues, delay]), [cues, delay]);
+  const castPick = (b: Element | null) => { const r = b?.getBoundingClientRect(); if (r) void run(api.castPick(r.x + r.width / 2, r.y + r.height / 2)); };
+  // dès que la vidéo est prête et la recherche de sous-titres finie : la liste des télés ; ensuite, chaque changement de sous-titres suit
+  useEffect(() => {
+    if (!cast || cast.state === "prepare" || seeking || subBusy) return;
+    const t = setTimeout(async () => {
+      const c = casting.current;
+      if (c.sent !== castKey) { c.sent = castKey; await run(api.castSubs(castSubs())); }
+      if (!c.picked) { c.picked = true; castPick(tvButton.current); }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [cast?.state, castKey, seeking, subBusy]);
+  const onCast = useRef((_d: { state: string; progress?: number; time?: number; tv?: boolean; paused?: boolean; busy?: boolean; error?: string }) => {});
+  onCast.current = (d) => {
+    if (d.time !== undefined && d.time >= 5 && duration && (d.tv || d.state === "end")) pos.save({ value: Math.round(d.time), total: Math.round(duration), done: d.time / duration > 0.92 });
+    if (d.state !== "end") { setCast({ state: d.state as "prepare", progress: d.progress, tv: d.tv, paused: d.paused, busy: d.busy }); if (d.state === "play" && d.time !== undefined && Date.now() > casting.current.hold) setTime(d.time); return; }
+    setCast(null);
+    pos.flush();
+    if (d.error) toast(d.error, true);
+    if (d.time !== undefined) seek(d.time, true);
+  };
+  useEffect(() => {
+    const off = bridge.on((name, d) => { if (name === "tele") onCast.current(d); });
+    return () => { off(); void api.castStop(); };
+  }, []);
+  const toggle = () => { const v = video.current; if (cast) { if (cast.state === "play") void run(api.castPlay(Boolean(cast.paused))); return; } if (v) { if (v.paused) void v.play().catch(() => {}); else v.pause(); } };
   const record = (flush = false) => {
     const t = now();
     if (!duration || t < 5) return;
@@ -295,8 +347,9 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     return () => clearInterval(t);
   }, [paused, cues, target]);
 
+  const still = cast?.state === "play" ? Boolean(cast.paused) : paused;
   const mine = lang2(settings.subLang), first = (l: string) => Number(Boolean(mine) && lang2(l) === mine);
-  const subs = [...(info?.subs ?? []).map((s, i) => ({ id: s.id, name: trackName(s, i), text: s.text, lang: s.lang })).sort((a, b) => first(b.lang) - first(a.lang)), ...extra.map((e) => ({ id: e.id, name: e.title, text: true }))];
+  const subs = [...(info?.subs ?? []).map((s, i) => ({ id: s.id, name: trackName(s, i), text: s.text, lang: s.lang })).sort((a, b) => first(b.lang) - first(a.lang)), ...extra.map((e) => ({ id: e.id, name: e.title, text: true, lang: "" }))];
   const external = async () => { if (await run(api.openExternal(item.id, file.id).then(() => true))) onClose(); };
   return (
     <div className={`player${idle ? " idle" : ""}`} onClick={(e) => { if (menu && !(e.target as Element).closest(".menu")) setMenu(""); }}>
@@ -306,9 +359,15 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
         onWaiting={() => setWaiting(true)} onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)} onError={onError}
         onEnded={() => { if (duration && now() / duration > 0.92) { pos.save({ value: Math.round(duration), total: Math.round(duration), done: true }); pos.flush(); if (onNext) onNext(); } }} />
       {info && !info.hasVideo && <div className="listen"><Cover item={item} /><h1>{file.label}</h1><p>{item.title}{item.creator ? `, ${item.creator}` : ""}</p></div>}
-      {shownText.length > 0 && <div className={`subs ${look.edge} ${look.font}${look.low < 20 ? " bas" : ""}`} style={{ "--s": subSize, bottom: `${look.low}%`, color: look.color, "--fond": `rgb(0 0 0 / ${look.back}%)`, fontWeight: look.bold === "oui" ? 600 : 400 } as React.CSSProperties}>{shownText.map((t, i) => <p key={i}>{t}</p>)}</div>}
+      {!cast && shownText.length > 0 && <div className={`subs ${look.edge} ${look.font}${look.low < 20 ? " bas" : ""}`} style={{ "--s": subSize, bottom: `${look.low}%`, color: look.color, "--fond": `rgb(0 0 0 / ${look.back}%)`, fontWeight: look.bold === "oui" ? 600 : 400 } as React.CSSProperties}>{shownText.map((t, i) => <p key={i}>{t}</p>)}</div>}
       {waiting && !error && <div className="spin" role="status" aria-label="Chargement" />}
       {error && <div className="oops"><p>{error}</p><button onClick={external}><ExternalLink size={15} /> Ouvrir avec une autre app</button></div>}
+      {cast && <div className="oops cast" role="status">
+        <Tv size={34} />
+        <p>{cast.state === "prepare" ? `Préparation pour la télé… ${Math.round((cast.progress ?? 0) * 100)} %` : cast.busy ? "Changement des sous-titres…" : cast.tv ? "Lecture sur la télé" : seeking || subBusy ? "Recherche des sous-titres…" : "Choisis ta télé dans la liste."}</p>
+        {cast.state !== "prepare" && !cast.tv && !cast.busy && casting.current.picked && <button onClick={(e) => castPick(e.currentTarget)}>Choisir la télé</button>}
+        <button onClick={async () => { const played = cast.state === "play"; const t = await run(api.castStop()); setCast(null); pos.flush(); if (played && t) seek(t, true); }}>{cast.state === "prepare" ? "Annuler" : "Arrêter"}</button>
+      </div>}
       <header className="r-top">
         <button className="icon" onClick={onClose} aria-label="Fermer le lecteur"><ArrowLeft size={20} /></button>
         <b>{item.title}</b><span>{item.files.length > 1 ? file.label : ""}</span>
@@ -326,7 +385,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
           </div>
           <div className="row mid">
             <button className="icon" aria-label="Reculer de 10 secondes" onClick={() => step(-10)}><RotateCcw size={22} /></button>
-            <button className="icon play" aria-label={paused ? "Lecture" : "Pause"} onClick={toggle}>{paused ? <Play size={26} fill="currentColor" /> : <Pause size={26} fill="currentColor" />}</button>
+            <button className="icon play" aria-label={still ? "Lecture" : "Pause"} onClick={toggle}>{still ? <Play size={26} fill="currentColor" /> : <Pause size={26} fill="currentColor" />}</button>
             <button className="icon" aria-label="Avancer de 10 secondes" onClick={() => step(10)}><RotateCw size={22} /></button>
             {onNext && <button className="icon" aria-label="Suivant" title="Suivant" onClick={onNext}><SkipForward size={20} /></button>}
           </div>
@@ -356,6 +415,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
               </>}
             </Pop>}
             <Pop icon={<Gauge size={18} />} label="Vitesse" on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
+            {bridge.mac && info?.hasVideo && <button ref={tvButton} className="icon" aria-label="Regarder sur la télé" title="Regarder sur la télé" disabled={Boolean(cast)} onClick={() => void startCast()}><Tv size={18} /></button>}
             {info?.hasVideo && <button className="icon" aria-label="Image dans l'image" title="Image dans l'image" onClick={() => void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current?.requestPictureInPicture().catch(() => {}))}><PictureInPicture2 size={18} /></button>}
             <button className="icon" aria-label="Plein écran" title="Plein écran" onClick={toggleFull}><Maximize size={18} /></button>
           </div>

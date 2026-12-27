@@ -11,7 +11,7 @@ let bin = "ffmpeg";
 export const setFfmpeg = (p: string) => { bin = p; };
 export const ffmpegPath = () => bin;
 
-function run(args: string[], input?: Uint8Array): Promise<{ code: number; out: Buffer; err: string }> {
+export function run(args: string[], input?: Uint8Array): Promise<{ code: number; out: Buffer; err: string }> {
   return new Promise((resolve, reject) => {
     const p = spawn(bin, ["-hide_banner", "-nostdin", ...args].filter((a) => !(input && a === "-nostdin")), { stdio: ["pipe", "pipe", "pipe"] });
     const out: Buffer[] = [];

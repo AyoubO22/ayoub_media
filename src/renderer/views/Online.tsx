@@ -64,7 +64,7 @@ export function TorrentioDialog({ item, onClose }: { item: Item; onClose(): void
   };
   const start = (stream: NonNullable<typeof streams>[number]) => {
     if (!stream.url) return;
-    play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio" } });
+    play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio", ...(item.kind === "serie" ? { season: item.files.find((f) => f.episode === next?.n)?.season ?? item.files.find((f) => f.episode !== undefined)?.season ?? 1, episode: next?.n } : {}) } });
     onClose();
   };
   return <Dialog title="Streaming" onClose={onClose}>

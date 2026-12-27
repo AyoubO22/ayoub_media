@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -33,6 +34,7 @@ import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
 import type { TorrentEngine, TorrentSession } from "./torrents.ts";
 import { torrentResponse } from "./torrent-response.ts";
+import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSource } from "./tele.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -91,6 +93,7 @@ const getTorrentEngine = async () => {
 const pendingTorrents = new Map<string, { infoHash: string; sources?: string[]; fileIdx?: number }>();
 const openingTorrents = new Map<string, Promise<TorrentSession>>();
 const torrentErrors = new Map<string, string>();
+let castTurn = 0, onTv = false;
 function recordTorrentError(token: string, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (!torrentErrors.has(token)) {
@@ -625,6 +628,39 @@ const api = {
     return { url: `app://local/stream/${id}/${fileId}?${q}`, offset };
   },
   stopStream: (sid: string) => ff.stopStream(sid),
+  /** Envoie la vidéo ouverte à la télé, d'où qu'elle vienne : disque, ani-cli ou Torrentio. */
+  async castStart(id: string, fileId: string, o: CastOptions, remoteUrl?: string) {
+    if (process.platform !== "darwin") throw new Error("La télé n'est disponible que sur Mac.");
+    const me = ++castTurn;
+    let src: CastSource;
+    if (remoteUrl) {
+      const [, from, token] = new URL(remoteUrl).pathname.split("/");
+      const source = remoteStreams.get(token);
+      if (from === "torrent") src = { url: await torrentRelay(token), size: (await getTorrentEngine()).get(token)?.file.length };
+      else if (from === "remote" && source && "url" in source) src = { url: source.url!, referer: source.referer, origin: source.origin, audioUrl: source.audio, hls: source.hls };
+      else throw new Error("Flux expiré.");
+    } else {
+      const file = await filePath(id, fileId);
+      src = { url: file, size: (await stat(file)).size };
+    }
+    if (me !== castTurn) return; // annulé pendant l'ouverture du torrent
+    await startCast(src, o, { helper: path.join(here, "../native/Tele.app/Contents/MacOS/Tele").replace("app.asar", "app.asar.unpacked"), tmp: path.join(cacheDir(), "tmp"), tell: (s) => {
+      // choisir la télé fait passer le Mac sur l'outil d'envoi : on lui rend le lecteur
+      if (s.tv && !onTv) win?.focus();
+      onTv = Boolean(s.tv);
+      send("tele", s);
+    } });
+  },
+  castStop() { castTurn++; return stopCast(); },
+  castSubs,
+  castPlay: (on: boolean) => orderCast({ a: on ? "play" : "pause" }),
+  castSeek: (t: number) => orderCast({ a: "aller", t }),
+  /** Ouvre la liste des télés au-dessus du bouton, donné par son centre dans la page. */
+  castPick(x: number, y: number) {
+    if (!win) return;
+    const b = win.getContentBounds(), z = win.webContents.getZoomFactor();
+    orderCast({ a: "choisir", x: b.x + x * z, y: b.y + y * z });
+  },
   async subtitle(id: string, fileId: string, subId: string) { return ff.subtitles(await filePath(id, fileId), subId, cacheDir()); },
   async remoteSubtitle(url: string, referer?: string, origin?: string) {
     if (!/^https?:\/\//i.test(url)) throw new Error("Adresse de sous-titres refusée.");
@@ -788,6 +824,28 @@ async function handle(req: Request): Promise<Response> {
   }
 }
 
+/** ffmpeg ne lit pas « app:// » : les torrents lui passent par une adresse que seul ce Mac peut joindre. */
+let relay: Promise<number> | null = null;
+async function torrentRelay(token: string): Promise<string> {
+  relay ??= new Promise<number>((resolve, reject) => {
+    const server = createServer((req, res) => {
+      const token = req.url?.match(/^\/([a-f0-9-]{36})$/i)?.[1];
+      if (!token || !["GET", "HEAD"].includes(req.method ?? "")) { res.writeHead(404).end(); return; }
+      void handle(new Request(`app://local/torrent/${token}`, { method: req.method, headers: req.headers.range ? { range: req.headers.range } : {} })).then((r) => {
+        res.writeHead(r.status, Object.fromEntries(r.headers));
+        if (!r.body) { res.end(); return; }
+        const body = Readable.fromWeb(r.body as import("node:stream/web").ReadableStream);
+        body.on("error", () => res.destroy());
+        res.on("close", () => body.destroy());
+        body.pipe(res);
+      }, () => res.destroy());
+    });
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
+  });
+  return `http://127.0.0.1:${await relay}/${token}`;
+}
+
 // ---------- fenêtre ----------
 function createWindow() {
   win = new BrowserWindow({
@@ -816,7 +874,7 @@ function menu() {
 
 app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
 app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
-app.on("window-all-closed", () => { ff.stopAllStreams(); closeComics(); if (process.platform !== "darwin") app.quit(); });
+app.on("window-all-closed", () => { ff.stopAllStreams(); void stopCast(); closeComics(); if (process.platform !== "darwin") app.quit(); });
 let flushed = false;
 app.on("before-quit", (e) => {
   ff.stopAllStreams();
@@ -825,7 +883,7 @@ app.on("before-quit", (e) => {
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
-  void lib.flush().then(async () => { if (torrentEngine) await torrentEngine.closeAll(); flushed = true; app.quit(); });
+  void Promise.all([lib.flush(), stopCast().catch(() => {})]).then(async () => { if (torrentEngine) await torrentEngine.closeAll(); flushed = true; app.quit(); });
 });
 
 void app.whenReady().then(async () => {

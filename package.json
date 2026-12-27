@@ -44,7 +44,8 @@
       "artifactName": "Ayoub-Media-${version}-${arch}.dmg",
       "extendInfo": {
         "NSRemovableVolumesUsageDescription": "Pour lire tes films, séries, mangas et livres rangés sur ton disque dur.",
-        "NSNetworkVolumesUsageDescription": "Pour lire tes fichiers rangés sur un disque réseau."
+        "NSNetworkVolumesUsageDescription": "Pour lire tes fichiers rangés sur un disque réseau.",
+        "NSLocalNetworkUsageDescription": "Pour envoyer tes vidéos à la télé."
       }
     }
   },

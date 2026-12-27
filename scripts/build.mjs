@@ -33,4 +33,11 @@ else {
   await cp(from, "out/native/whisper.node");
   await rm("out/native/tmp", { recursive: true, force: true });
 }
+// télécommande de la télé (AirPlay), pour la puce visée
+if (process.platform === "darwin") {
+  const app = "out/native/Tele.app/Contents", arch = (process.env.npm_config_arch || process.arch) === "x64" ? "x86_64" : "arm64";
+  await mkdir(`${app}/MacOS`, { recursive: true });
+  await cp("src/tele/Info.plist", `${app}/Info.plist`);
+  execFileSync("/usr/bin/xcrun", ["--sdk", "macosx", "swiftc", "-O", "-target", `${arch}-apple-macos12.0`, "src/tele/main.swift", "-o", `${app}/MacOS/Tele`], { stdio: "inherit" });
+}
 console.log("Construit dans out/");
