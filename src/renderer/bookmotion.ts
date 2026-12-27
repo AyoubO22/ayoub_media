@@ -1,159 +1,155 @@
-// Ouvrir un livre ou un manga, en un seul geste : la pochette grandit vers la place exacte de la page et, pendant ce temps,
-// sa couverture pivote sur la reliure. La vraie page est déjà dessous et grandit avec elle. Fermer fait le chemin inverse.
-// L'idée de tout mener ensemble vient du livre d'Airbnb. Tout passe par transform et opacity : ça reste fluide pendant le chargement.
+// Ouvrir et refermer un livre. Deux scènes, chacune fidèle à la lecture qui suit :
+//  - « defile » (livres, et mangas en défilement) : la pochette vient au centre comme une première page, puis le livre défile jusqu'à la page lue ;
+//  - « livre » (mangas sur deux pages) : la pochette se pose, sa couverture se rabat, et la page d'à côté est imprimée à son dos.
+// Une scène tient en deux nombres : `go`, de la pochette à sa place, puis `turn`, de la couverture à la page. Fermer, même en route, les ramène à 0
+// depuis là où ils sont. Tant que le fichier n'est pas prêt, la couverture reste fermée. Seuls transform et opacity bougent.
 import { flushSync } from "react-dom";
+import { facing } from "../shared/spreads.ts";
 import { calm, coverOf } from "./motion.ts";
-import { paperOf, stored } from "./readers/chrome.tsx";
+import { stored } from "./readers/chrome.tsx";
 
 interface Box { x: number; y: number; w: number; h: number }
-/** Le même rectangle, vu par son centre : la taille peut rebondir sans que la page parte de travers. */
-interface Pose { cx: number; cy: number; w: number; h: number }
-const DIMS = ["cx", "cy", "w", "h"] as const;
 const boxOf = (n: Element): Box => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
-const poseOf = (b: Box): Pose => ({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h });
-const boxAt = (p: Pose): Box => ({ x: p.cx - p.w / 2, y: p.cy - p.h / 2, w: p.w, h: p.h });
-const FLIGHT = 0.95, FRAMES = 60, MS = { duration: FLIGHT * 1000, fill: "both" } as const;
+const mix = (a: Box, b: Box, t: number): Box => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t, h: a.h + (b.h - a.h) * t });
+const clamp = (x: number) => Math.max(0, Math.min(1, x));
+const smooth = (x: number) => { const t = clamp(x); return t * t * (3 - 2 * t); };
+const el = (name: string) => { const n = document.createElement("div"); n.className = name; return n; };
+const size = (n: HTMLElement, w: number, h: number) => { n.style.width = `${w}px`; n.style.height = `${h}px`; };
 
-/** Un ressort qu'on peut rediriger en plein vol sans perdre sa vitesse. La taille rebondit un peu, la position presque pas. */
-class Spring {
-  from: Pose; to: Pose; speed: Pose = { cx: 0, cy: 0, w: 0, h: 0 };
-  private bounce: number;
-  constructor(from: Pose, to: Pose, bounce: number) { this.from = from; this.to = to; this.bounce = bounce; }
-  at(t: number) {
-    const now = { ...this.to }, speed = { ...this.speed };
-    for (const k of DIMS) {
-      const size = k === "w" || k === "h", omega = size ? 11.5 : 13, damp = size ? this.bounce : 0.92;
-      const decay = damp * omega, swing = omega * Math.sqrt(1 - damp * damp), d = this.from[k] - this.to[k], b = (this.speed[k] + decay * d) / swing;
-      const e = Math.exp(-decay * t), cos = Math.cos(swing * t), sin = Math.sin(swing * t);
-      now[k] = this.to[k] + (d * cos + b * sin) * e;
-      speed[k] = (this.speed[k] * cos - (d * swing + decay * b) * sin) * e;
-    }
-    return { now, speed };
-  }
-  aim(t: number, to: Pose) { const { now, speed } = this.at(t); this.from = now; this.speed = speed; this.to = to; }
-  boxes() { return Array.from({ length: FRAMES + 1 }, (_, i) => boxAt(i === FRAMES ? this.to : this.at((i / FRAMES) * FLIGHT).now)); }
-}
+/** Un ressort sans rebond : il part à `at` avec son élan, et arrive exactement au but. */
+interface Move { from: number; speed: number; to: number; at: number; pull: number }
+const lasts = (m: Move) => (m.from === m.to && !m.speed ? 0 : 8 / m.pull);
+const value = (m: Move, t: number) => {
+  const T = lasts(m), x = Math.max(0, t - m.at), d = m.from - m.to, f = (s: number) => (d + (m.speed + m.pull * d) * s) * Math.exp(-m.pull * s);
+  return x >= T ? m.to : m.to + f(x) - f(T) * smooth(x / T);
+};
+const rest = (x: number): Move => ({ from: x, speed: 0, to: x, at: 0, pull: 1 });
 
-/** Angle d'une couverture grande ouverte : elle a dépassé la tranche et s'efface. */
-const WIDE = 128;
-/** Le livre en vol : un cadre à la place de la page, et une couverture articulée sur la reliure, avec sa garde au dos. */
-class Flyer {
-  frame = document.createElement("div");
-  /** Une feuille blanche tient la place de la page tant que le fichier se charge. */
-  sheet = document.createElement("i");
-  hinge = document.createElement("div");
-  source: HTMLElement;
-  spring: Spring;
-  private leaf = document.createElement("div");
-  private back = document.createElement("i");
-  private light = document.createElement("i");
-  private shade = document.createElement("i");
-  private art: HTMLElement;
-  private right: boolean;
-  private small: number; private W: number; private H: number; private ratio: number;
-  private anims: Animation[] = [];
-  private turn?: { a: Animation; from: number; to: number };
+const BAR = 56, GAP = 26;
+type Scene = "defile" | "livre";
+/** Les deux pages de face, et si le livre peut s'ouvrir dessus. */
+interface Spread { box: Box; both: boolean; back?: HTMLElement }
 
-  constructor(source: HTMLElement, from: Box, to: Box, bounce: number, right: boolean, paper: string, angle = 0) {
-    const s = boxOf(source);
-    this.source = source;
-    this.right = right;
-    this.ratio = s.w / s.h;
-    this.small = s.h;
-    // dessinée à sa plus grande taille : nette une fois arrivée
-    this.H = Math.max(from.h, to.h); this.W = this.H * this.ratio;
-    this.spring = new Spring(poseOf(from), poseOf(from), bounce);
-    this.art = source.cloneNode(true) as HTMLElement;
-    this.art.removeAttribute("style");
-    const hue = source.style.getPropertyValue("--h");
-    if (hue) this.art.style.setProperty("--h", hue);
-    this.art.querySelector("img")?.removeAttribute("loading");
-    for (const n of [this.frame, this.art]) { n.style.width = `${this.W}px`; n.style.height = `${this.H}px`; }
-    const front = document.createElement("div");
-    front.className = "fly-front";
-    front.append(this.art, this.light);
-    this.back.className = "fly-back";
-    this.shade.className = "fly-shade";
-    this.leaf.className = "fly-leaf";
-    this.leaf.append(front, this.back);
-    this.frame.className = right ? "book-fly right" : "book-fly";
-    this.frame.setAttribute("aria-hidden", "true");
-    this.sheet.className = "fly-blank";
-    this.sheet.style.background = paper;
-    this.back.style.background = `color-mix(in srgb, ${paper} 90%, #8a7a66)`;
-    this.hinge.className = "fly-hinge";
-    this.hinge.append(this.leaf);
-    this.frame.append(this.sheet, this.shade, this.hinge);
-    this.leaf.style.transform = this.pose(angle);
-    document.body.append(this.frame);
-    source.style.visibility = "hidden";
-    this.fly(to);
+class Flight {
+  readonly source: HTMLElement;
+  readonly scene: Scene;
+  private node = el("book-fly"); private book = el("fly-book"); private leaf = el("fly-leaf"); private front = el("fly-front"); private back = el("fly-back"); private shadow = el("fly-shadow");
+  private home: Box; private W: number; private H: number; private radius: number;
+  /** Où se pose la pochette : une estimation d'abord, puis la vraie place. */
+  private was: Box; private spot: Box; private moved = -1;
+  private rtl: boolean; private flat = false;
+  private go = rest(0); private turn = rest(0);
+  private base = 0; private anims: Animation[] = [];
+  private page?: { node: HTMLElement; at: Box; box: Box };
+
+  constructor(source: HTMLElement, scene: Scene, spot: Box, rtl: boolean, open: boolean) {
+    this.source = source; this.scene = scene; this.rtl = rtl; this.home = boxOf(source); this.was = this.spot = spot; this.W = spot.w; this.H = spot.h;
+    this.radius = parseFloat(getComputedStyle(source).borderTopLeftRadius) || 0;
+    if (open) { this.go = rest(1); this.turn = rest(1); }
+    const art = source.cloneNode(true) as HTMLElement, hue = source.style.getPropertyValue("--h");
+    art.removeAttribute("style");
+    if (hue) art.style.setProperty("--h", hue);
+    art.querySelector("img")?.removeAttribute("loading");
+    this.node.setAttribute("aria-hidden", "true");
+    this.node.classList.add(scene);
+    if (rtl) this.node.classList.add("rtl");
+    size(this.book, spot.w, spot.h);
+    this.front.append(art);
+    this.leaf.append(this.front);
+    if (scene === "livre") this.leaf.append(this.back);
+    this.book.append(this.shadow, this.leaf);
+    this.node.append(this.book);
   }
-  private pose(angle: number) { return `perspective(${this.H * 2.9}px) rotateY(${this.right ? angle : -angle}deg)`; }
-  get angle() { return this.turn ? this.turn.from + (this.turn.to - this.turn.from) * (this.turn.a.effect?.getComputedTiming().progress ?? 1) : 0; }
-  /** Ouvre ou referme la couverture ; l'ombre qu'elle jette sur la page suit. */
-  swing(from: number, to: number, duration: number) {
-    const time = { duration, easing: to > from ? "cubic-bezier(.4, .1, .25, 1)" : "cubic-bezier(.4, 0, .3, 1)", fill: "both" } as const, part = (a: number) => Math.min(1, a / WIDE);
-    const a = this.leaf.animate([{ transform: this.pose(from) }, { transform: this.pose(to) }], time);
-    this.turn = { a, from, to };
-    this.shade.animate([{ opacity: 1 - part(from) }, { opacity: 1 - part(to) }], time);
-    this.light.animate([{ opacity: part(from) }, { opacity: part(to) }], time);
-    return a.finished.then(() => {}, () => {});
+  private get now() { return this.base + Number(this.anims[0]?.currentTime ?? 0) / 1000; }
+  private spotAt(t: number) { return this.moved < 0 ? this.spot : mix(this.was, this.spot, smooth((t - this.moved) / 0.24)); }
+  private frame(t: number) {
+    const go = value(this.go, t), turn = value(this.turn, t), b = mix(this.home, this.spotAt(t), go), kx = b.w / this.W, ky = b.h / this.H, page = this.page;
+    // la page suit à une hauteur d'écran sous la couverture : c'est le même défilement que celui du lecteur
+    const far = this.scene === "defile" ? this.spot.y + this.spot.h + GAP - (page?.at.y ?? BAR) : 0;
+    const book = `translate(${b.x}px, ${b.y - far * turn}px) scale(${kx}, ${ky})`, round = this.radius + (6 - this.radius) * clamp(go), spine = this.scene === "livre" ? round * (1 - clamp(go)) : round;
+    const corners = (k: number) => (this.rtl ? [round, spine, spine, round] : [spine, round, round, spine]).map((r) => `${r / k}px`).join(" ");
+    let sheet = "none";
+    if (page && this.scene === "defile") sheet = `translateY(${far * (1 - turn)}px)`;
+    else if (page) { const x = b.w / page.box.w, y = b.h / page.box.h; sheet = `translate(${b.x - page.at.x - (page.box.x - page.at.x) * x}px, ${b.y - page.at.y - (page.box.y - page.at.y) * y}px) scale(${x}, ${y})`; }
+    return { book, sheet, round: `${corners(kx)} / ${corners(ky)}`, shadow: clamp(go * 5) * (1 - clamp(turn * 4)), shown: this.scene === "livre" ? clamp((turn - 0.04) * 20) : clamp(turn * 8), angle: this.flat ? 0 : (this.rtl ? 180 : -180) * turn, front: this.flat ? 1 - turn : 1 };
   }
-  private get time() { return Math.min(FLIGHT, Number(this.anims[0]?.currentTime ?? 0) / 1000); }
-  get box() { return boxAt(this.spring.at(this.time).now); }
-  fly(to: Box) {
-    this.spring.aim(this.time, poseOf(to));
-    const old = this.anims, { W, H, ratio } = this, boxes = this.spring.boxes();
-    const small = this.small, corner = (b: Box) => 5 + 5 * Math.max(0, Math.min(1, 1 - (b.h - small) / Math.max(1, H - small)));
-    this.anims = [
-      this.frame.animate(boxes.map((b) => ({ transform: `translate(${b.x}px, ${b.y}px) scale(${b.w / W}, ${b.h / H})` })), MS),
-      this.art.animate(boxes.map((b) => {
-        const u = Math.max(b.w / W, b.h / H), sx = b.w / W, sy = b.h / H;
-        return { transform: `translate(${(b.w - u * H * ratio) / 2 / sx}px, ${(b.h - u * H) / 2 / sy}px) scale(${u / sx}, ${u / sy})` };
-      }), MS),
-      this.frame.animate(boxes.map((b) => ({ borderRadius: `${(corner(b) * W) / b.w}px / ${(corner(b) * H) / b.h}px` })), MS),
-    ];
+  private play(): Promise<void> {
+    const t0 = this.now, end = Math.max(this.go.at + lasts(this.go), this.turn.at + lasts(this.turn), this.moved + 0.24, t0 + 0.05), n = Math.ceil((end - t0) * 90), old = this.anims;
+    const shots = Array.from({ length: n + 1 }, (_, i) => this.frame(t0 + ((end - t0) * i) / n)), time = { duration: (end - t0) * 1000, fill: "both" } as const;
+    const run = (node: HTMLElement, f: (s: (typeof shots)[number]) => Keyframe) => node.animate(shots.map(f), time);
+    this.anims = [run(this.book, (s) => ({ transform: s.book })), run(this.shadow, (s) => ({ opacity: s.shadow })), run(this.front, (s) => ({ borderRadius: s.round, opacity: s.front }))];
+    if (this.scene === "livre") this.anims.push(run(this.leaf, (s) => ({ transform: `perspective(${this.H * 6}px) rotateY(${s.angle}deg)` })));
+    if (this.page) this.anims.push(run(this.page.node, (s) => ({ transform: s.sheet, opacity: s.shown })));
+    this.base = t0;
     for (const a of old) a.cancel();
-    return this.anims[0].finished.then(() => {}, () => {});
+    const mine = this.anims;
+    return new Promise((done) => mine[0].finished.then(() => { if (this.anims === mine) done(); }, () => {}));
   }
-  remove() { this.frame.remove(); this.source.style.removeProperty("visibility"); }
+  private steer(m: Move, to: number, pull: number, delay = 0): Move {
+    const t = this.now, speed = (value(m, t + 0.004) - value(m, t - 0.004)) / 0.008;
+    return { from: value(m, t), speed, to, pull, at: Math.abs(speed) < 0.05 ? t + delay : t };
+  }
+  /** La pochette quitte sa place. */
+  leave() {
+    document.body.append(this.node);
+    this.source.style.visibility = "hidden";
+    this.go = this.steer(this.go, 1, 15);
+    void this.play();
+  }
+  /** La page est prête : la couverture s'écarte, sans attendre d'être tout à fait posée. */
+  open(node: HTMLElement, spread?: Spread) {
+    const t = this.now;
+    this.hold(node, spread);
+    void this.print(spread);
+    if (spread) { this.was = this.spotAt(t); this.spot = this.half(spread); this.moved = t; }
+    this.node.querySelector(".fly-wait")?.remove();
+    const early = this.scene === "livre" ? 0.1 : 0.24;
+    this.turn = { from: 0, speed: 0, to: 1, at: Math.max(t, early), pull: 11 };
+    return this.play();
+  }
+  /** Le livre se referme et rentre à sa place. */
+  shut(node: HTMLElement, spread?: Spread) {
+    if (!this.page && !this.anims.length) { this.hold(node, spread); document.body.append(this.node); this.source.style.visibility = "hidden"; }
+    this.node.querySelector(".fly-wait")?.remove();
+    this.turn = this.steer(this.turn, 0, 15);
+    this.go = this.steer(this.go, 0, 15, this.scene === "livre" ? 0.05 : 0.16);
+    return this.play();
+  }
+  /** Prend la vraie page : elle voyage avec le livre, sans copie. */
+  private hold(node: HTMLElement, spread?: Spread) {
+    const at = boxOf(node), box = spread ? this.half(spread) : at;
+    this.page = { node, at, box };
+    if (!spread) return;
+    this.flat = !spread.both;
+    // seule la moitié sous la couverture se voit : l'autre est à son dos
+    node.style.transformOrigin = "0 0";
+    node.style.clipPath = `inset(${box.y - at.y}px ${at.x + at.w - box.x - box.w}px ${at.y + at.h - box.y - box.h}px ${box.x - at.x}px round ${this.rtl ? "6px 0 0 6px" : "0 6px 6px 0"})`;
+  }
+  /** Imprime la page d'à côté au dos de la couverture. Prêt quand l'image est décodée : elle ne clignotera pas. */
+  print(spread?: Spread): Promise<unknown> {
+    if (!spread?.back) return Promise.resolve();
+    const box = this.half(spread), page = spread.back.cloneNode(true) as HTMLElement;
+    page.style.cssText = `position: absolute; left: 0; top: 0; width: ${box.w}px; height: ${box.h}px; box-shadow: none; transform-origin: 0 0; transform: scale(${this.W / box.w}, ${this.H / box.h});`;
+    const real = getComputedStyle(spread.back);
+    page.style.backgroundColor = real.backgroundColor;
+    page.style.setProperty("--warm", real.getPropertyValue("--warm"));
+    this.back.replaceChildren(page);
+    return Promise.race([Promise.all([...page.querySelectorAll("img")].map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 90))]);
+  }
+  private half({ box, both }: Spread): Box { return both ? { ...box, x: this.rtl ? box.x : box.x + box.w / 2, w: box.w / 2 } : box; }
+  wait() { this.node.append(el("fly-wait")); }
+  free() {
+    const n = this.page?.node;
+    n?.style.removeProperty("transform-origin"); n?.style.removeProperty("clip-path");
+    for (const a of this.anims) a.cancel();
+    this.source.style.removeProperty("visibility");
+    this.node.remove();
+  }
 }
 
-const fade = (n: Element, from: number, to: number, duration: number) => n.animate([{ opacity: from }, { opacity: to }], { duration, easing: "ease-in-out", fill: "both" }).finished.then(() => {}, () => {});
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 const readerNode = () => document.querySelector<HTMLElement>(".reader");
-const CONTENT = ".epub-box, .pdf-wrap, .mg-stage, .pages";
-
-/** La vraie page suit exactement le cadre : c'est elle qui se pose, pas une image. */
-let carried: Animation | undefined;
-function carry(reader: HTMLElement, page: Box, spring: Spring, alone = false) {
-  carried?.cancel();
-  const node = reader.querySelector<HTMLElement>(CONTENT);
-  if (!node) return;
-  const o = boxOf(node);
-  // à la fermeture, seule la page repart : ses voisines restent là
-  if (alone) node.style.clipPath = `inset(${Math.max(0, page.y - o.y)}px ${Math.max(0, o.x + o.w - page.x - page.w)}px ${Math.max(0, o.y + o.h - page.y - page.h)}px ${Math.max(0, page.x - o.x)}px)`;
-  node.style.transformOrigin = "0 0";
-  const a = (carried = node.animate(spring.boxes().map((b) => {
-    const sx = b.w / page.w, sy = b.h / page.h;
-    return { transform: `translate(${b.x - o.x - (page.x - o.x) * sx}px, ${b.y - o.y - (page.y - o.y) * sy}px) scale(${sx}, ${sy})` };
-  }), MS));
-  const done = () => { a.cancel(); if (carried === a) carried = undefined; };
-  a.finished.then(done, () => {});
-}
-
-/** L'app recule quand un livre passe devant, et revient quand il se referme. */
-let depth: Animation | undefined;
-function recede(back: boolean, from?: number) {
-  const app = document.querySelector<HTMLElement>(".app");
-  if (!app) return;
-  const now = from ?? new DOMMatrix(getComputedStyle(app).transform).a;
-  depth?.cancel();
-  depth = app.animate([{ transform: `scale(${now})` }, { transform: `scale(${back ? 0.94 : 1})` }], { duration: back ? 420 : 480, easing: "cubic-bezier(.2, .8, .2, 1)", fill: back ? "forwards" : "none" });
-}
-
-let flight: { flyer: Flyer; reader: HTMLElement; ready: boolean; opened: Promise<void>; end(): void } | null = null;
+const contentOf = (r: HTMLElement) => r.querySelector<HTMLElement>(".epub-box, .pdf-wrap, .mg-stage, .pages");
+let flight: { fly: Flight; reader: HTMLElement; ready: boolean; still(): void; end(): void } | null = null;
 let closing: (() => void) | null = null;
 
 /** La pochette d'où part le livre : celle de la fiche ouverte, sinon celle de la page. */
@@ -161,114 +157,82 @@ function sourceOf(id: string): HTMLElement | undefined {
   const sheet = document.querySelector<HTMLElement>(`.panel[data-item="${CSS.escape(id)}"] .hero-art .cover`);
   return [sheet, coverOf(id)?.querySelector<HTMLElement>(".cover")].find((n) => { if (!n) return false; const r = n.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight; }) ?? undefined;
 }
-/** La page qu'on voit le plus dans le lecteur, et la couleur de son papier (les mangas sont des images). */
-function pageOf(reader: HTMLElement): { box: Box; paper?: string } | undefined {
-  let best: { box: Box; paper?: string } | undefined, most = 0;
-  for (const n of reader.querySelectorAll(".book-sheet, .pdfViewer .page, .mg-band, .mg-side:not(.none)")) {
-    const b = boxOf(n), seen = Math.max(0, Math.min(innerWidth, b.x + b.w) - Math.max(0, b.x)) * Math.max(0, Math.min(innerHeight, b.y + b.h) - Math.max(0, b.y));
-    if (seen > most + 1) { most = seen; best = { box: b, paper: n.matches(".book-sheet, .page") ? getComputedStyle(n).backgroundColor : undefined }; }
-  }
-  return best;
+const rtlOf = (r: HTMLElement) => r.querySelector<HTMLElement>(".rd.manga")?.dataset.rtl === "true";
+/** Le livre ouvert à l'écran ; une page seule au milieu n'a pas de voisine à imprimer. */
+function spreadOf(reader: HTMLElement, rtl: boolean): Spread | undefined {
+  const book = reader.querySelector(".mg-book"), [l, r] = [".l", ".r"].map((s) => book?.querySelector<HTMLElement>(`.mg-side${s}:not(.none)`));
+  if (!book || !(l || r)) return;
+  return l && r ? { box: boxOf(book), both: true, back: rtl ? r : l } : { box: boxOf((l ?? r)!), both: false };
 }
-/** Où sera la page, avant que le fichier soit lu : la pochette vise juste du premier coup. La dernière page vue sert de repère. */
-const seen = new Map<string, Box>();
-const keyOf = (type: string) => `${type} ${innerWidth} ${innerHeight}`;
-function guess(type: string, ratio: number): Box {
-  const known = seen.get(keyOf(type));
-  if (known) return known;
-  if (type === "epub") {
-    const w = Math.min(({ etroite: 520, moyenne: 660, large: 860 }[stored("livre-colonne", "moyenne")] ?? 660) + 128, innerWidth - 72), h = Math.max(440, Math.min(innerHeight - 82, w * 1.45));
-    return { x: (innerWidth - w) / 2, y: 69, w, h };
-  }
-  if (type === "manga" && stored("bd-lecture", "bande") === "bande") {
-    const w = Math.min(innerWidth, { etroite: 560, moyenne: 780, large: 1100 }[stored("bd-colonne", "moyenne")] ?? 780);
-    return { x: (innerWidth - w) / 2, y: 56, w, h: w / ratio };
-  }
-  const h = innerHeight - 82, w = h * ratio;
-  return { x: (innerWidth - w) / 2, y: 56, w, h };
+/** Au centre, entière, sous la barre du lecteur. */
+function centre(reader: HTMLElement, home: Box): Box {
+  const r = boxOf(reader), room = r.h - BAR - GAP, h = Math.min(room, 900), w = h * (home.w / home.h);
+  return { x: r.x + (r.w - w) / 2, y: r.y + BAR + (room - h) / 2, w, h };
+}
+/** La moitié de livre où la pochette se posera, avant d'avoir lu le fichier. */
+function halfOf(reader: HTMLElement, rtl: boolean): Box {
+  const r = boxOf(reader), h = r.h - BAR - 28, w = Math.min(h * 0.69, r.w / 2 - 14);
+  return { x: r.x + r.w / 2 - (rtl ? w : 0), y: r.y + BAR + 14, w, h };
 }
 
 export function openBook(id: string, type: string, rtl: boolean, show: () => void) {
   closing?.();
+  flight?.end();
   const source = !readerNode() && !calm() && !document.hidden ? sourceOf(id) : undefined;
   if (!source) { show(); return; }
-  const start = boxOf(source), to = guess(type, start.w / start.h);
   flushSync(show);
   const reader = readerNode();
   if (!reader) return;
+  const r = boxOf(reader), scene: Scene = type === "manga" && stored("bd-vue", "double") === "double" && facing(r.w, r.h - BAR) ? "livre" : "defile";
   reader.classList.add("arriving");
-  reader.dataset.page = type;
-  reader.dataset.hinge = rtl ? "right" : "left";
-  const flyer = new Flyer(source, start, to, 0.8, rtl, paperOf(type === "manga"));
-  recede(true);
-  let over = false;
-  const end = () => { if (over) return; over = true; clearTimeout(late); reader.classList.remove("arriving", "opening"); flyer.remove(); depth?.cancel(); if (flight?.flyer === flyer) flight = null; };
+  const fly = new Flight(source, scene, scene === "livre" ? halfOf(reader, rtl) : centre(reader, boxOf(source)), rtl, false);
+  const still = () => { clearTimeout(slow); clearTimeout(late); };
+  const end = () => { if (flight !== mine) return; flight = null; still(); reader.classList.remove("arriving", "opening"); fly.free(); };
+  const slow = window.setTimeout(() => { if (!mine.ready) fly.wait(); }, 900);
   // un fichier très lent ou illisible : le lecteur reprend la main avec son attente
-  const late = window.setTimeout(end, 5000);
-  const mine = (flight = { flyer, reader, ready: false, opened: Promise.resolve(), end });
-  // le livre décolle, puis s'ouvre en chemin, que la page soit chargée ou non
-  mine.opened = (async () => {
-    await wait(130);
-    if (over) return;
-    void flyer.swing(0, WIDE, 760);
-    await wait(540);
-    if (!over) await fade(flyer.hinge, 1, 0, 200);
-  })();
+  const late = window.setTimeout(() => { if (!mine.ready) end(); }, 5000);
+  const mine: NonNullable<typeof flight> = { fly, reader, ready: false, still, end };
+  flight = mine;
+  fly.leave();
 }
 
-/** Appelé par les lecteurs quand la page à lire est affichée : elle prend la place de la feuille blanche. */
+/** Appelé par les lecteurs quand la page à lire est affichée. */
 export function bookReady() {
-  const f = flight;
+  const f = flight, since = performance.now();
   if (!f || f.ready) return;
-  void (async () => {
-    await new Promise(requestAnimationFrame);
-    const page = flight === f && !f.ready && f.reader.isConnected ? pageOf(f.reader) : undefined;
-    if (!page) return;
-    f.ready = true;
-    seen.set(keyOf(f.reader.dataset.page ?? ""), page.box);
-    void f.flyer.fly(page.box);
-    carry(f.reader, page.box, f.flyer.spring);
-    f.reader.classList.add("opening");
-    f.reader.classList.remove("arriving");
-    await fade(f.flyer.sheet, 1, 0, 180);
-    await f.opened;
-    if (flight === f) f.end();
-  })();
+  f.ready = true;
+  const look = () => {
+    if (flight !== f || closing) return;
+    if (!f.reader.isConnected) { f.end(); return; }
+    const node = contentOf(f.reader), livre = f.fly.scene === "livre";
+    // les deux pages d'un manga arrivent rarement ensemble
+    if (livre && performance.now() - since < 500 && [...f.reader.querySelectorAll(".mg-side:not(.none, .garde)")].some((s) => !s.querySelector("img")?.naturalWidth)) { requestAnimationFrame(look); return; }
+    const spread = livre ? spreadOf(f.reader, rtlOf(f.reader)) : undefined;
+    if (!node || (livre && !spread)) { f.end(); return; }
+    f.reader.classList.replace("arriving", "opening");
+    void f.fly.open(node, spread).then(() => { if (!closing) f.end(); });
+  };
+  requestAnimationFrame(look);
 }
 
 export function closeBook(id: string, hide: () => void) {
   if (closing) return;
-  const reader = readerNode();
-  if (!reader || calm() || document.hidden) { flight?.end(); hide(); return; }
-  const f = flight, midway = f?.flyer.box, angle = f?.flyer.angle ?? WIDE, shown = f ? f.ready : true, now = midway ?? pageOf(reader)?.box;
-  const dim = f && angle < 5 ? 1 : f ? Number(getComputedStyle(f.flyer.hinge).opacity) : 0;
-  const receded = f ? new DOMMatrix(getComputedStyle(document.querySelector(".app")!).transform).a : 0.94;
-  carried?.cancel();
-  const page = shown ? pageOf(reader) : undefined;
-  if (page && !f) seen.set(keyOf(reader.dataset.page ?? ""), page.box);
-  f?.end();
-  if (!shown) reader.classList.add("arriving"); // fermé avant de s'ouvrir : la page n'a pas à apparaître
-  depth?.cancel(); // la place de la pochette se mesure app à sa taille normale
-  const source = sourceOf(id), home = source && boxOf(source);
-  recede(false, receded);
-  if (!source || !home || !now) { closing = () => { closing = null; hide(); }; void fade(reader, 1, 0, 200).then(() => closing?.()); return; }
-  // l'arrivée est petite : un rebond aussi fort qu'à l'ouverture écraserait la pochette
-  const flyer = new Flyer(source, now, home, 0.92, reader.dataset.hinge === "right", paperOf(reader.dataset.page === "manga"), angle);
-  reader.classList.add("leaving");
-  const shut = angle > 5 ? 420 : 200;
-  if (page) {
-    // une page plus haute que la fenêtre : du papier à la place de ce qui dépassait
-    const view = boxOf(reader.querySelector(CONTENT)!), cut = (y: number) => `${Math.max(0, Math.min(100, ((y - page.box.y) / page.box.h) * 100))}%`, paper = flyer.sheet.style.background;
-    flyer.sheet.style.background = `linear-gradient(${paper} ${cut(view.y)}, transparent ${cut(view.y)} ${cut(view.y + view.h)}, ${paper} ${cut(view.y + view.h)})`;
-    carry(reader, page.box, flyer.spring, true);
-  }
-  void flyer.swing(angle, 0, shut);
-  void fade(flyer.hinge, dim, 1, 90);
+  const reader = readerNode(), f = flight;
+  if (!reader || calm() || document.hidden) { f?.end(); hide(); return; }
   let gone = false;
-  const finish = () => { if (gone) return; gone = true; closing = null; hide(); };
-  closing = () => { finish(); flyer.remove(); };
-  // la page reste sous la couverture jusqu'à ce qu'elle soit refermée
-  if (page) void wait(shut - 90).then(() => { reader.style.opacity = "0"; });
-  void wait(shut).then(finish);
-  void wait(FLIGHT * 1000).then(async () => { finish(); flyer.source.style.removeProperty("visibility"); await fade(flyer.frame, 1, 0, 90); flyer.remove(); });
+  const leave = () => { if (gone) return; gone = true; closing = null; flight = null; flushSync(hide); };
+  const node = contentOf(reader), zoomed = reader.querySelector(".mg-lens.zoomed"), source = f?.fly.source ?? (zoomed ? undefined : sourceOf(id));
+  if (!source || !node) {
+    closing = leave;
+    reader.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: "both" }).finished.then(leave, leave);
+    return;
+  }
+  const rtl = rtlOf(reader), spread = f ? undefined : spreadOf(reader, rtl), scene: Scene = spread?.both ? "livre" : "defile";
+  const spot = spread?.both ? { ...spread.box, x: rtl ? spread.box.x : spread.box.x + spread.box.w / 2, w: spread.box.w / 2 } : centre(reader, boxOf(source));
+  const book = f?.fly ?? new Flight(source, scene, spot, rtl, true);
+  closing = () => { leave(); book.free(); };
+  reader.dataset.scene = book.scene;
+  f?.still();
+  const face = book.scene === "livre" ? spread : undefined;
+  void book.print(face).then(() => { if (gone) return; reader.classList.add("leaving"); return book.shut(node, face); }).then(() => { if (gone) return; leave(); book.free(); });
 }

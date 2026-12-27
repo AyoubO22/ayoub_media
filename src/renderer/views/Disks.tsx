@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FolderSync, HardDrive, ScanSearch, X } from "lucide-react";
+import { FolderSync, HardDrive, Plus, X } from "lucide-react";
 import type { FoundGroup, Kind, Root } from "../../shared/types.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { api, bridge } from "../api.ts";
@@ -36,20 +36,19 @@ export function Disks() {
 
   return (
     <div className="page disks">
-      <Head n="Disques" unit="et dossiers" />
-      <div className="center"><button className="primary big" disabled={Boolean(scan)} onClick={addRoot}><HardDrive size={16} /> Ajouter un disque ou un dossier</button></div>
-      {!roots.length && <p className="lead center">L'app te montre ce qu'elle a trouvé avant de l'ajouter. Tes fichiers ne bougent pas.</p>}
-      <ul className="roots">{roots.map((r) => (
+      <Head n="Disques" unit="et dossiers">{!roots.length && "L'app te montre ce qu'elle a trouvé avant de l'ajouter. Tes fichiers ne bougent pas."}</Head>
+      <ul className="rows roots">{roots.map((r) => (
         <li key={r.path}>
           <HardDrive size={20} />
           <span className="what"><b>{r.path.split("/").pop() || r.path}</b><small>{r.path}</small></span>
           {!r.online && <span className="state">Débranché</span>}
           <KindSelect auto value={r.kind} onChange={async (kind) => { const n = await run(api.setRoots(roots.map((x) => (x.path === r.path ? { ...x, kind: kind as Root["kind"] } : x)))); if (n) setRoots(n); }} />
-          <button disabled={!r.online || Boolean(scan)} onClick={() => doScan(r)}><ScanSearch size={15} /> {scan?.path === r.path ? `${scan.n} fichiers…` : "Analyser"}</button>
+          <button disabled={!r.online || Boolean(scan)} onClick={() => doScan(r)}>{scan?.path === r.path ? `${scan.n} fichiers…` : "Analyser"}</button>
           <button className="icon" title="Ce dossier a changé de place" aria-label="Ce dossier a changé de place" onClick={async () => { const x = await run(api.relocateRoot(r.path)); if (x) { setRoots(x.roots); toast(`${x.moved} fichiers mis à jour.`); } }}><FolderSync size={16} /></button>
           <button className="icon" title="Retirer de la liste" aria-label="Retirer de la liste" onClick={async () => { const n = await run(api.setRoots(roots.filter((x) => x.path !== r.path))); if (n) setRoots(n); }}><X size={16} /></button>
         </li>
       ))}</ul>
+      <button className={roots.length ? "big" : "primary big"} disabled={Boolean(scan)} onClick={addRoot}><Plus size={16} /> Ajouter un disque ou un dossier</button>
       {found && (
         <section>
           <div className="split"><h2>{found.groups.length} {found.groups.length > 1 ? "œuvres trouvées" : "œuvre trouvée"}</h2>

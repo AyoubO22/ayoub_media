@@ -3,7 +3,7 @@ import { KINDS, kindInfo, nextFile } from "../../shared/kinds.ts";
 import type { Item } from "../../shared/types.ts";
 import { coverUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Card, Cover, Head, Line, Tile, progressOf } from "../ui.tsx";
+import { Card, Cover, Head, Line, Round, Tile, named, progressOf } from "../ui.tsx";
 import { News } from "./Episodes.tsx";
 import { matches } from "./Shelf.tsx";
 import { showPane } from "./Prefs.tsx";
@@ -15,7 +15,7 @@ export function Home() {
   if (query.trim()) {
     const found = items.filter((i) => matches(i, query));
     return (
-      <div className="page">
+      <div className="page found-page">
         <Head n={found.length} unit={found.length > 1 ? "résultats" : "résultat"}>pour « {query.trim()} » dans ta bibliothèque</Head>
         {!found.length && <div className="none"><p>Rien dans ta bibliothèque.</p><button onClick={() => add("film")}><Search size={16} /> Chercher dans les catalogues</button></div>}
         {KINDS.map((k) => { const l = found.filter((i) => i.kind === k.id); return l.length > 0 && <section key={k.id}><h2>{k.plural}</h2><div className="grid">{l.map((i, n) => <Card key={i.id} item={i} n={n} />)}</div></section>; })}
@@ -46,11 +46,11 @@ export function Home() {
       <section className="pane left" aria-label="Aujourd'hui">
         <header className="head date"><h1><span>{now.toLocaleDateString("fr", { weekday: "long" })}</span> {now.toLocaleDateString("fr", { day: "numeric", month: "long" })}</h1>
           <p>{wait ? `${wait} en cours` : "Rien en cours"}</p></header>
-        <div className="quick">
-          <button onClick={() => add("film")}><span><Plus size={20} /></span>Ajouter</button>
-          <button onClick={() => go("disques")}><span><HardDrive size={19} /></span>Disque</button>
-          <button onClick={() => { showPane("comptes"); go("reglages"); }}><span><FileDown size={19} /></span>Importer</button>
-          <button disabled={!wish.length} title="Une œuvre au hasard dans tes envies" onClick={() => open(wish[Math.floor(Math.random() * wish.length)].id)}><span><Shuffle size={19} /></span>Au hasard</button>
+        <div className="rounds">
+          <Round icon={<Plus size={18} />} label="Ajouter" onClick={() => add("film")} />
+          <Round icon={<HardDrive size={18} />} label="Disque" onClick={() => go("disques")} />
+          <Round icon={<FileDown size={18} />} label="Importer" onClick={() => { showPane("comptes"); go("reglages"); }} />
+          <Round icon={<Shuffle size={18} />} label="Au hasard" disabled={!wish.length} title="Une œuvre au hasard dans tes envies" onClick={() => open(wish[Math.floor(Math.random() * wish.length)].id)} />
         </div>
         <News />
         {rest.length > 0 && <section><h2>En cours</h2><ul className="lines">{rest.slice(0, 8).map((i) => { const p = progressOf(i); return <Line key={i.id} onClick={() => open(i.id)} icon={<Tile item={i} />} title={i.title} text={i.creator?.split(",")[0] || kindInfo(i.kind).plural}>{p > 0 && <small>{Math.round(p * 100)} %</small>}</Line>; })}</ul></section>}
@@ -65,7 +65,7 @@ export function Home() {
               <p>{[first.creator, first.year].filter(Boolean).join(", ")}</p>
               {progressOf(first) > 0 && <span className="bar"><i style={{ width: `${progressOf(first) * 100}%` }} /></span>}
               <div className="row">
-                {file && <button className="primary big" onClick={() => play({ item: first.id, file: file.id })}><Play size={16} fill="currentColor" /> {file.position ? "Reprendre" : "Commencer"} {first.files.length > 1 ? file.label : ""}</button>}
+                {file && <button className="primary big" onClick={() => play({ item: first.id, file: file.id })}><Play size={16} fill="currentColor" /> {file.position ? "Reprendre" : "Commencer"} {first.files.length > 1 ? named(file.label) : ""}</button>}
                 <button className={file ? "big" : "primary big"} onClick={() => open(first.id)}>Voir la fiche</button>
               </div>
             </div>

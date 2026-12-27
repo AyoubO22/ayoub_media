@@ -82,9 +82,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
   const play = useCallback((p: Store["playing"]) => {
     if (!p) {
-      const old = playingRef.current, file = old && itemsRef.current.get(old.item)?.files.find((x) => x.id === old.file);
+      const old = playingRef.current;
       const hide = () => { setPlaying(null); void api.releaseFiles(); };
-      if (file && BOOKS.has(readerFor(file.path))) closeBook(old.item, hide); else morph("lecteur", hide);
+      if (old && document.querySelector(".reader.book")) closeBook(old.item, hide); else morph("lecteur", hide);
       return;
     }
     // d'un chapitre en ligne à l'autre, la liste reste la même
