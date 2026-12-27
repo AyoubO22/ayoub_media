@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
   actions: read # vérifier les mises à jour automatiques
+env:
+  VERSION: 1.0.${{ github.run_number }}
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
@@ -34,7 +36,7 @@ jobs:
         continue-on-error: true # une panne d'un site ne doit pas empêcher de fabriquer l'app
         run: node test/live.ts
         env: { GH_CLE: "${{ github.token }}" }
-      - run: npm run dist -- --${{ matrix.arch }} -c.extraMetadata.version=1.0.${{ github.run_number }}
+      - run: npm run dist -- --${{ matrix.arch }} -c.extraMetadata.version=${{ env.VERSION }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           # signature locale (« ad hoc »), sans certificat : sans elle macOS dit l'app endommagée
@@ -74,5 +76,5 @@ jobs:
         with: { pattern: Ayoub-Media-*, path: dl }
       - run: |
           for n in puce-Apple Intel; do mv dl/Ayoub-Media-$n/*.dmg "Ayoub-Media-$n.dmg"; done
-          gh release create "v1.0.$N" Ayoub-Media-*.dmg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ayoub Media 1.0.$N" --generate-notes
-        env: { GH_TOKEN: "${{ github.token }}", N: "${{ github.run_number }}" }
+          gh release create "v$VERSION" Ayoub-Media-*.dmg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ayoub Media $VERSION" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

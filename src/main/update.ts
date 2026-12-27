@@ -16,8 +16,8 @@ const REPO = "https://api.github.com/repos/ayoubo22/ayoub_media";
 const APP = "Ayoub Media.app", ID = "com.ayoubo22.ayoubmedia";
 export interface Offer { n: number; version: string; url: string; sha256: string; size: number; /** une release donne le .dmg, une fabrication un .zip qui le contient */ dmg?: boolean }
 
-/** Les versions sont « 1.0.N », N étant le numéro de fabrication sur GitHub. */
-export const buildNumber = (v: string) => Number(v.match(/^1\.0\.(\d+)$/)?.[1] ?? 0);
+/** Les versions sont « 2.0.N » (« 1.0.N » avant), N étant le numéro de fabrication sur GitHub : lui seul dit laquelle est la plus récente. */
+export const buildNumber = (v: string) => Number(v.match(/^[1-9]\d*\.0\.(\d+)$/)?.[1] ?? 0);
 
 class NoAccess extends Error {}
 async function ask(url: string, key: string) {
@@ -33,12 +33,12 @@ export async function findUpdate(key: string, mine: number, arch: string, base =
   let all: any[] = [];
   try { all = await ask(`${base}/releases?per_page=20`, key); } catch (e) { if (!(e instanceof NoAccess)) throw e; }
   const name = `${arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel"}.dmg`;
-  const list = all.filter((r) => !r.draft && !r.prerelease).map((r) => ({ n: buildNumber(String(r.tag_name).replace(/^v/, "")), assets: r.assets as any[] })).filter((r) => r.n).sort((a, b) => b.n - a.n);
+  const list = all.filter((r) => !r.draft && !r.prerelease).map((r) => ({ version: String(r.tag_name).replace(/^v/, ""), assets: r.assets as any[] })).map((r) => ({ ...r, n: buildNumber(r.version) })).filter((r) => r.n).sort((a, b) => b.n - a.n);
   if (!list.length) return fromRuns(key, mine, arch, base);
   for (const r of list) {
     if (r.n <= mine) break;
     const a = r.assets.find((x) => x.name === name && x.state === "uploaded" && SHA.test(x.digest ?? ""));
-    if (a) return { n: r.n, version: `1.0.${r.n}`, url: `${base}/releases/assets/${a.id}`, sha256: a.digest.slice(7), size: a.size, dmg: true };
+    if (a) return { n: r.n, version: r.version, url: `${base}/releases/assets/${a.id}`, sha256: a.digest.slice(7), size: a.size, dmg: true };
   }
   return null;
 }
@@ -51,7 +51,7 @@ async function fromRuns(key: string, mine: number, arch: string, base: string): 
   for (const r of own) {
     const { artifacts } = await ask(`${base}/actions/runs/${r.id}/artifacts?per_page=30`, key);
     const a = artifacts.find((x: any) => x.name === name && !x.expired && SHA.test(x.digest ?? ""));
-    if (a) return { n: r.run_number, version: `1.0.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
+    if (a) return { n: r.run_number, version: `2.0.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
   }
   return null;
 }
@@ -123,13 +123,12 @@ export class Updater {
       let shown = -1;
       await download(offer, key, got, (p) => { const pct = Math.floor(p * 100); if (pct !== shown) { shown = pct; this.set({ step: "telecharge", version: offer.version, pct }); } });
       if (!offer.dmg) await sh("/usr/bin/ditto", ["-x", "-k", got, path.join(work, "zip")]);
-      await this.unpack(work, offer.version);
-      const old = this.ready;
-      await mkdir(path.join(this.o.dir, offer.version), { recursive: true });
-      await rename(path.join(work, APP), path.join(this.o.dir, offer.version, APP));
-      this.ready = offer.version;
+      const version = await this.unpack(work, offer.n), old = this.ready;
+      await mkdir(path.join(this.o.dir, version), { recursive: true });
+      await rename(path.join(work, APP), path.join(this.o.dir, version, APP));
+      this.ready = version;
       if (old) await wipe(path.join(this.o.dir, old));
-      this.set({ step: "prete", version: offer.version });
+      this.set({ step: "prete", version });
     } catch (e) {
       const offline = e instanceof TypeError || (e as Error).name === "TimeoutError";
       const message = offline ? "GitHub ne répond pas. Nouvel essai plus tard." : (e as Error).message;
@@ -156,7 +155,8 @@ export class Updater {
     try { await sh("/usr/bin/xattr", ["-dr", "com.apple.quarantine", home]); } catch (e) { console.error("[maj]", (e as Error).message); throw new Error("macOS a refusé. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis réessaie."); }
     spawn("/bin/sh", ["-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"', "maj", String(process.pid), home], { detached: true, stdio: "ignore" }).unref();
   }
-  private async unpack(work: string, version: string) {
+  /** Sort l'app de son image disque, la vérifie, et rend son numéro de version. */
+  private async unpack(work: string, n: number): Promise<string> {
     const dmg = (await readdir(path.join(work, "zip"))).find((n) => n.endsWith(".dmg"));
     if (!dmg) throw new Error("Cette version ne contient pas l'app.");
     const mount = path.join(work, "disque"), app = path.join(work, APP);
@@ -165,7 +165,9 @@ export class Updater {
     try { await sh("/usr/bin/ditto", [path.join(mount, APP), app]); } finally { await sh("/usr/bin/hdiutil", ["detach", mount, "-force"]).catch((e) => console.error("[maj]", (e as Error).message)); }
     await sh("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
     const read = async (k: string) => (await sh("/usr/bin/plutil", ["-extract", k, "raw", path.join(app, "Contents/Info.plist")])).stdout.trim();
-    if ((await read("CFBundleIdentifier")) !== ID || (await read("CFBundleShortVersionString")) !== version) throw new Error("Cette version n'est pas celle attendue, elle n'a pas été installée.");
+    const version = await read("CFBundleShortVersionString");
+    if ((await read("CFBundleIdentifier")) !== ID || buildNumber(version) !== n) throw new Error("Cette version n'est pas celle attendue, elle n'a pas été installée.");
+    return version;
   }
   /** À appeler quand l'app se ferme ; `again` la rouvre ensuite. */
   install(again: boolean) {

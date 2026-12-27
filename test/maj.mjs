@@ -18,11 +18,11 @@ await writeFile(path.join(data, "settings.json"), JSON.stringify({ libraryDir: p
 const version = () => x("plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(app, "Contents/Info.plist")]).toString().trim();
 const until = async (what, f, ms = 60_000) => { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await new Promise((r) => setTimeout(r, 200)); } throw new Error(`${what} : ${JSON.stringify(last)}`); };
 
-async function build(n) {
+async function build(n, serie = 1) {
   const d = path.join(tmp, `v${n}`), a = path.join(d, "Ayoub Media.app");
   await mkdir(d);
   x("ditto", [src, a]);
-  for (const k of ["CFBundleShortVersionString", "CFBundleVersion"]) x("plutil", ["-replace", k, "-string", `1.0.${n}`, path.join(a, "Contents/Info.plist")]);
+  for (const k of ["CFBundleShortVersionString", "CFBundleVersion"]) x("plutil", ["-replace", k, "-string", `${serie}.0.${n}`, path.join(a, "Contents/Info.plist")]);
   x("codesign", ["--force", "--sign", "-", a], { stdio: "ignore" });
   // hdiutil échoue parfois sur une machine chargée (« Resource busy ») : trois essais avant d'abandonner
   for (let k = 1; ; k++) {
@@ -32,12 +32,12 @@ async function build(n) {
   x("ditto", ["-c", "-k", path.join(tmp, `${n}.dmg`), path.join(tmp, `${n}.zip`)]);
   const zip = await readFile(path.join(tmp, `${n}.zip`));
   const dmg = await readFile(path.join(tmp, `${n}.dmg`));
-  return { n, dmg, dmgDigest: `sha256:${createHash("sha256").update(dmg).digest("hex")}`, zip, digest: `sha256:${createHash("sha256").update(zip).digest("hex")}` };
+  return { n, tag: `v${serie}.0.${n}`, dmg, dmgDigest: `sha256:${createHash("sha256").update(dmg).digest("hex")}`, zip, digest: `sha256:${createHash("sha256").update(zip).digest("hex")}` };
 }
 let offer = await build(90001);
 const srv = createServer((q, r) => {
   // la première version vient d'une fabrication (clé sans accès aux releases), la seconde d'une release
-  if (/\/releases\?/.test(q.url)) return offer.n === 90001 ? r.writeHead(403).end("{}") : r.end(JSON.stringify([{ tag_name: `v1.0.${offer.n}`, assets: ["Ayoub-Media-puce-Apple.dmg", "Ayoub-Media-Intel.dmg"].map((name) => ({ id: 1, name, state: "uploaded", digest: offer.dmgDigest, size: offer.dmg.length })) }]));
+  if (/\/releases\?/.test(q.url)) return offer.n === 90001 ? r.writeHead(403).end("{}") : r.end(JSON.stringify([{ tag_name: offer.tag, assets: ["Ayoub-Media-puce-Apple.dmg", "Ayoub-Media-Intel.dmg"].map((name) => ({ id: 1, name, state: "uploaded", digest: offer.dmgDigest, size: offer.dmg.length })) }]));
   if (/\/releases\/assets/.test(q.url)) return q.headers.accept === "application/octet-stream" ? r.writeHead(302, { location: "/d" }).end() : r.end("{}");
   if (q.url === "/d") return r.end(offer.dmg);
   if (q.url.startsWith("/f")) return r.end(offer.zip);
@@ -77,14 +77,15 @@ try {
   x("codesign", ["--verify", "--deep", "--strict", app]);
   console.log("ok  installée en quittant l'app");
 
-  offer = await build(90002);
+  // le passage de la 1.0 à la 2.0
+  offer = await build(90002, 2);
   a = await launch();
   // la version 1.0.90001 lit son numéro dans le paquet interne, inchangé ici : c'est le fichier Info.plist qui fait foi
-  await until("deuxième version", async () => { const s = await a.state(); return s.step === "prete" && s.version === "1.0.90002"; });
+  await until("deuxième version", async () => { const s = await a.state(); return s.step === "prete" && s.version === "2.0.90002"; });
   const gone = new Promise((r) => a.e.process().once("exit", r));
   await a.page.locator(".maj").click();
   await gone;
-  await until("remplacée par le bouton", () => version() === "1.0.90002");
+  await until("remplacée par le bouton", () => version() === "2.0.90002");
   const pid = await until("rouverte", () => x("pgrep", ["-f", bin]).toString().trim().split("\n")[0]);
   process.kill(Number(pid));
   assert.ok(!existsSync(path.join(data, "maj/echec.txt")));
