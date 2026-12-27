@@ -24,7 +24,11 @@ async function build(n) {
   x("ditto", [src, a]);
   for (const k of ["CFBundleShortVersionString", "CFBundleVersion"]) x("plutil", ["-replace", k, "-string", `1.0.${n}`, path.join(a, "Contents/Info.plist")]);
   x("codesign", ["--force", "--sign", "-", a], { stdio: "ignore" });
-  x("hdiutil", ["create", "-srcfolder", d, "-volname", "Ayoub Media", "-format", "UDRO", path.join(tmp, `${n}.dmg`)], { stdio: "ignore" });
+  // hdiutil échoue parfois sur une machine chargée (« Resource busy ») : trois essais avant d'abandonner
+  for (let k = 1; ; k++) {
+    try { x("hdiutil", ["create", "-ov", "-srcfolder", d, "-volname", "Ayoub Media", "-format", "UDRO", path.join(tmp, `${n}.dmg`)], { stdio: ["ignore", "ignore", "inherit"] }); break; }
+    catch (e) { if (k === 3) throw e; await new Promise((r) => setTimeout(r, 3000)); }
+  }
   x("ditto", ["-c", "-k", path.join(tmp, `${n}.dmg`), path.join(tmp, `${n}.zip`)]);
   const zip = await readFile(path.join(tmp, `${n}.zip`));
   const dmg = await readFile(path.join(tmp, `${n}.dmg`));

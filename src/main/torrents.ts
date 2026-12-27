@@ -1,4 +1,4 @@
-import WebTorrent from "webtorrent";
+import type WebTorrent from "webtorrent";
 import type { Torrent, TorrentFile } from "webtorrent";
 
 const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts)$/i;
@@ -10,8 +10,10 @@ export interface TorrentSession {
 
 /** Moteur torrent local : il ne garde que le torrent actif pour éviter de saturer le Mac. */
 export class TorrentEngine {
-  private readonly client = new WebTorrent({ lsd: true, natUpnp: true, natPmp: true });
+  private readonly client: WebTorrent;
   private readonly sessions = new Map<string, TorrentSession>();
+
+  constructor(Client: typeof WebTorrent) { this.client = new Client({ lsd: true, natUpnp: true, natPmp: true }); }
 
   async open(id: string, sources: string[] = [], fileIdx?: number, path?: string): Promise<TorrentSession> {
     // Torrentio prefixe ses trackers par « tracker: » dans le protocole Stremio.

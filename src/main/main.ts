@@ -81,8 +81,9 @@ const remoteStreams = new Map<string, { url: string; referer?: string; origin?: 
 let torrentEngine: TorrentEngine | null = null;
 const getTorrentEngine = async () => {
   if (!torrentEngine) {
-    const module = await import("./torrents.ts");
-    torrentEngine ??= new module.TorrentEngine();
+    // chargé à la première lecture : une panne de webtorrent ne doit pas empêcher l'app de s'ouvrir
+    const [{ TorrentEngine }, { default: WebTorrent }] = await Promise.all([import("./torrents.ts"), import("webtorrent")]);
+    torrentEngine ??= new TorrentEngine(WebTorrent);
   }
   return torrentEngine;
 };
