@@ -5,6 +5,10 @@ import { hasEpisodes, type Schedule, type Schedules } from "../shared/episodes.t
 import type { SyncState } from "../shared/sync.ts";
 import { api, bridge } from "./api.ts";
 import { morph, openSheet } from "./motion.ts";
+import { closeBook, openBook } from "./bookmotion.ts";
+import { stored } from "./readers/chrome.tsx";
+
+const BOOKS = new Set<string>(["comic", "pdf", "epub"]);
 
 export type View = "accueil" | Kind | "journal" | "stats" | "disques" | "reglages";
 export interface Away { item: string; title: string; label: string; rank: number }
@@ -44,6 +48,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   openRef.current = openId;
   const open = useCallback((id: string | null) => { const from = openRef.current; if (id !== from) openSheet(from, id, () => setOpenId(id)); }, []);
   const [playing, setPlaying] = useState<Store["playing"]>(null);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const [listening, listen] = useState<Store["listening"]>(null);
   const [voice, setVoice] = useState<Store["voice"]>(null);
   const [episodes, setEpisodes] = useState<Schedules>({});
@@ -75,14 +81,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const go = useCallback((v: View) => { if (v !== viewRef.current || openRef.current) morph("page", () => { setView(v); setQuery(""); setOpenId(null); }); else setQuery(""); }, []);
   // vérifier avant d'ouvrir le lecteur : le disque est peut-être débranché
   const play = useCallback((p: Store["playing"]) => {
-    if (!p) { morph("lecteur", () => setPlaying(null)); void api.releaseFiles(); return; }
+    if (!p) {
+      const old = playingRef.current, file = old && itemsRef.current.get(old.item)?.files.find((x) => x.id === old.file);
+      const hide = () => { setPlaying(null); void api.releaseFiles(); };
+      if (file && BOOKS.has(readerFor(file.path))) closeBook(old.item, hide); else morph("lecteur", hide);
+      return;
+    }
     const check = p.remoteUrl ? Promise.resolve(true) : api.checkFile(p.item, p.file);
     void run(check).then((ok) => { if (!ok) return;
       const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file) ?? p.remoteFile;
       const type = f && readerFor(f.path);
       if (type === "audio") { listen(p); return; }
       if (type === "video") listen(null); // pas deux sons à la fois
-      setPlaying(p);
+      const manga = itemsRef.current.get(p.item)?.kind === "manga", pages = type === "comic" || (type === "pdf" && manga);
+      if (type && BOOKS.has(type)) openBook(p.item, type === "epub" ? "epub" : pages ? "manga" : "pdf", pages && stored(`bd-sens-${p.item}`, manga) === true, () => setPlaying(p)); else setPlaying(p);
     });
   }, [run]);
   const save = useCallback(async (patch: Partial<Settings>) => {

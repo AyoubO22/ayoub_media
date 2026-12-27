@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { bookReady } from "../bookmotion.ts";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -61,6 +62,7 @@ export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) 
         setPage(viewer.currentPageNumber);
         save.current({ value: viewer.currentPageNumber, total });
       });
+      bus.on("pagerendered", bookReady);
       bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => { setPage(pageNumber); save.current({ value: pageNumber, total, done: pageNumber >= total }); });
       bus.on("scalechanging", ({ scale: s }: { scale: number }) => setScale(s));
       const count = ({ matchesCount: m }: any) => setHits(m?.total ? `${m.current} sur ${m.total}` : "");

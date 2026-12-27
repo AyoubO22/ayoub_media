@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { bookReady } from "../bookmotion.ts";
 import { LayoutGrid, SkipForward, X } from "lucide-react";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Stars } from "../ui.tsx";
 import { nameOf, pagesOf, spreadsOf, type Face } from "../../shared/spreads.ts";
-import { Bar, Choice, LookIcon, Pop, Rail, Scrub, Slide } from "./chrome.tsx";
+import { Bar, Choice, LookIcon, Pop, Rail, Scrub, Slide, GROUND, stored } from "./chrome.tsx";
 import { closeOr, toggleFull, useIdle, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
 import { openPages, type PageImage, type PageSource } from "./pages.ts";
 
 type Mode = "auto" | "simple" | "double" | "bande";
-const GROUND: Record<string, [string, string]> = { noir: ["#0b0b0d", "#ececef"], gris: ["#37383c", "#f2f2f4"], clair: ["#f1efea", "#1d1d1f"] };
 const WIDTH: Record<string, number> = { etroite: 560, moyenne: 780, large: 1100 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
@@ -43,7 +43,7 @@ export function MangaReader(props: ReaderProps) {
     void run(openPages(props.item, props.file)).then((x) => { if (!x) { if (on) props.onClose(); return; } if (!on) { x.close(); return; } s = x; setSrc(x); });
     return () => { on = false; s?.close(); };
   }, []);
-  return src ? <Book {...props} src={src} /> : <div className="rd manga" style={{ "--paper": GROUND.noir[0], "--inked": GROUND.noir[1] } as React.CSSProperties}><Bar item={props.item} place="" onClose={props.onClose} /><div className="spin" /></div>;
+  return src ? <Book {...props} src={src} /> : <div className="rd manga" style={{ "--paper": GROUND[stored("bd-fond", "noir")]?.[0], "--inked": GROUND[stored("bd-fond", "noir")]?.[1] } as React.CSSProperties}><Bar item={props.item} place="" onClose={props.onClose} /><div className="spin" /></div>;
 }
 
 function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSource }) {
@@ -227,7 +227,7 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
         {onNext && <button className="icon" aria-label="Tome suivant" title="Tome suivant" onClick={onNext}><SkipForward size={17} /></button>}
       </Bar>
 
-      <div ref={stage} className={scroll ? "pages bande" : "mg-stage"} data-page={page + 1} onPointerDown={down} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up}
+      <div ref={stage} className={scroll ? "pages bande" : "mg-stage"} onLoadCapture={(e) => { const r = (e.target as Element).closest(".mg-band, .mg-side")?.getBoundingClientRect(); if (r && r.bottom > 80 && r.top < innerHeight / 2) bookReady(); }} data-page={page + 1} onPointerDown={down} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up}
         onDoubleClick={(e) => { if (!scroll && !(e.target as HTMLElement).closest("button")) { if (zoomed) setZoom(1, 0, 0, true); else { const x = e.clientX / size.w; if (x > 0.3 && x < 0.7) zoomAt(2.2, e.clientX, e.clientY, true); } } }}>
         {scroll ? <>{Array.from({ length: count }, (_, i) => <Band key={i} src={src} i={i} ratio={ratio} />)}<div className="mg-foot"><button className="primary" onClick={over}>{onNext ? "Tome suivant" : "Terminer"}</button></div></>
           : <div ref={lens} className={zoomed ? "mg-lens zoomed" : "mg-lens"}><div key={at} className="mg-book" style={{ width: pw * 2, height: ph, translate: `${shift}px 0` }}>{side("first")}{side("second")}</div></div>}
