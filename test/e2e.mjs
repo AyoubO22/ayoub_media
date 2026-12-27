@@ -15,12 +15,12 @@ const shots = process.env.SHOTS;
 const disk = path.join(tmp, "Disque");
 if (process.env.PART !== "voix") await makeDisk(disk);
 await mkdir(path.join(tmp, "data"));
-await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark" }));
 
 // un faux Sony : page de connexion, jetons, jeux et trophées
 const sonyServer = http.createServer((q, r) => {
   const u = new URL(q.url, "http://x"), json = (d) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(d)); };
   const played = (titleId, name, playDuration, lastPlayedDateTime) => ({ titleId, name, playDuration, lastPlayedDateTime, category: "ps5_native_game" });
+  if (u.pathname === "/stream/movie/tt0000001.json") return void readFile(path.join(tmp, "torrentio.json"), "utf8").then((d) => json(JSON.parse(d)));
   if (u.pathname === "/oauth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end('<h1>Faux Sony</h1><a href="/ok">Continuer</a>'); }
   if (u.pathname === "/ok") { r.writeHead(302, { location: "com.scee.psxandroid.scecompcall://redirect?code=abc" }); return r.end(); }
   if (u.pathname === "/oauth/token") return json({ access_token: "a", expires_in: 3600, refresh_token: "b", refresh_token_expires_in: 5e6 });
@@ -32,10 +32,11 @@ const sonyServer = http.createServer((q, r) => {
 });
 await new Promise((ok) => sonyServer.listen(0, "127.0.0.1", ok));
 sonyServer.unref();
+await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark", torrentioManifestUrl: `http://127.0.0.1:${sonyServer.address().port}/manifest.json` }));
 
 const launch = async () => {
   const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
-  app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix)\]/.test(d)) console.log("  app:", String(d).trim()); });
+  app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix|torrent)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   page.on("pageerror", (e) => { console.log("  erreur page:", (e.stack ?? e.message).split("\n").slice(0, 9).join("\n")); process.exitCode = 1; });
@@ -97,6 +98,27 @@ try {
     await closeReader();
     const f = (await until("position", async () => { const i = await item("La Traversée"); return i.files[0].position && i; }));
     assert.ok(f.files[0].position.value >= 10 && f.status === "encours");
+  });
+  await step("mp4 par torrent, proposé par Torrentio", async () => {
+    const { default: WebTorrent } = await import("webtorrent"), { Server } = await import("bittorrent-tracker");
+    const tracker = new Server({ udp: false, ws: false, stats: false });
+    await new Promise((ok) => tracker.listen(0, "127.0.0.1", ok));
+    const announce = `http://127.0.0.1:${tracker.http.address().port}/announce`;
+    const seeder = new WebTorrent({ dht: false, lsd: false, natUpnp: false, natPmp: false });
+    const torrent = await new Promise((ok, ko) => { seeder.on("error", ko); seeder.seed(path.join(disk, "Films/La Traversée (2019).mp4"), { announce: [announce] }, ok); });
+    try {
+      await writeFile(path.join(tmp, "torrentio.json"), JSON.stringify({ streams: [{ title: "Essai", infoHash: torrent.infoHash, fileIdx: 0, sources: [`tracker:${announce}`] }] }));
+      const made = await page.evaluate(() => window.bridge.call("create", [{ kind: "film", title: "Essai Torrent", source: { catalog: "imdb", id: "tt0000001" } }]).then((r) => r.ok));
+      const found = await page.evaluate((id) => window.bridge.call("torrentioStreams", [id]).then((r) => r.ok ?? r), made.id);
+      assert.equal(found.length, 1, JSON.stringify(found));
+      const got = await page.evaluate((src) => new Promise((ok) => {
+        const v = document.createElement("video");
+        v.onloadeddata = () => ok({ largeur: v.videoWidth }); v.onerror = async () => ok({ erreur: (await window.bridge.call("torrentPlaybackError", [src])).ok ?? v.error?.message });
+        v.muted = true; v.src = src;
+      }), found[0].url);
+      assert.deepEqual(got, { largeur: 640 });
+      await page.evaluate((id) => window.bridge.call("remove", [id]), made.id);
+    } finally { await new Promise((ok) => seeder.destroy(ok)); await new Promise((ok) => tracker.close(ok)); }
   });
   await step("mkv HEVC 10 bits + AC3 : langue, sous-titres, saut", async () => {
     await openSheet("Films", "Orage Lointain");

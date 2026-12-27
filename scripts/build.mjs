@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 await rm("out", { recursive: true, force: true });
-const common = { bundle: true, platform: "node", target: "node22", external: ["electron", "ffmpeg-static", "node-unrar-js", "yauzl"], logLevel: "warning" };
+const common = { bundle: true, platform: "node", target: "node22", external: ["electron", "ffmpeg-static", "node-unrar-js", "webtorrent", "yauzl"], logLevel: "warning" };
 await Promise.all([
   build({ ...common, entryPoints: ["src/main/main.ts"], outfile: "out/main/main.js", format: "esm" }),
   build({ ...common, entryPoints: ["src/main/voix.ts"], outfile: "out/main/voix.cjs", format: "cjs" }),
