@@ -158,15 +158,13 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
 
   const online = async (lang: string, asked: boolean) => {
     if (remoteUrl) {
-      if (remoteSubtitle) toast("Les sous-titres fournis par ani-cli sont déjà chargés.");
-      else {
-        setSeeking(true);
-        const p = await run(api.findRemoteSubtitle(item.id, file.season, file.episode, lang, asked));
-        setSeeking(false);
-        if (!p) { if (asked) toast("Aucun sous-titre français trouvé sur OpenSubtitles."); return; }
-        setExtra((x) => [...x.filter((y) => y.id !== p.id), { id: p.id, title: p.title }]);
-        setSub(p.id);
-      }
+      setSeeking(true);
+      const p = await run(api.findRemoteSubtitle(item.id, file.season, file.episode, lang, asked));
+      setSeeking(false);
+      if (!p) { if (asked && p === null) toast("Aucun sous-titre sûr pour cette vidéo sur OpenSubtitles."); return; }
+      setExtra((x) => [...x.filter((y) => y.id !== p.id), { id: p.id, title: `${cap(names.of(lang)!)}, OpenSubtitles` }]);
+      // trouvé tout seul : remplace ceux d'ani-cli, pas un choix fait entre-temps
+      setSub((s) => (asked || s === "remote" ? p.id : s));
       return;
     }
     setSeeking(true);
@@ -183,18 +181,11 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     if (remoteUrl) {
       const i: VideoInfo = { duration: 0, audio: [], subs: [], hasVideo: true, direct: true, copyVideo: false };
       setInfo(i);
-      const subtitleUrl = remoteSubtitle;
-      if (subtitleUrl) {
-        setSubBusy(true);
-        void run(api.remoteSubtitle(subtitleUrl, remoteReferer, remoteOrigin)).then((t) => {
-          if (!live) return;
-          setSubBusy(false);
-          if (t !== undefined) {
-            setExtra((x) => [...x.filter((y) => y.id !== "remote"), { id: "remote", title: "Sous-titres ani-cli" }]);
-            setSub("remote");
-            setCues(parseVtt(t));
-          }
-        }, () => { if (live) setSubBusy(false); });
+      if (remoteSubtitle) {
+        setExtra([{ id: "remote", title: "Anglais, ani-cli" }]);
+        setSub("remote");
+        const wantSub = lang2(settings.subLang);
+        if (wantSub && wantSub !== "en" && settings.openSubtitlesKey) void online(wantSub, false);
       }
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
@@ -232,12 +223,11 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
   useEffect(() => { const v = video.current; if (v) { v.volume = volume; v.muted = muted; } }, [volume, muted]);
   useEffect(() => { if (video.current) { video.current.defaultPlaybackRate = speed; video.current.playbackRate = speed; } }, [speed]);
   useEffect(() => {
-    if (sub === "remote") return;
     setCues([]);
     if (!sub) return;
     let live = true;
     setSubBusy(true);
-    const load = remoteUrl && sub.startsWith("f") ? api.remoteSubtitleFile(sub) : api.subtitle(item.id, file.id, sub);
+    const load = sub === "remote" ? api.remoteSubtitle(remoteSubtitle!, remoteReferer, remoteOrigin) : remoteUrl && sub.startsWith("f") ? api.remoteSubtitleFile(sub) : api.subtitle(item.id, file.id, sub);
     void run(load).then((t) => { if (live) { setSubBusy(false); if (t !== undefined) setCues(parseVtt(t)); else setSub(""); } });
     return () => { live = false; };
   }, [sub]);

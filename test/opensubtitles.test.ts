@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setFetch } from "../src/main/http.ts";
-import { choose, findSubtitle, movieHash, wanted } from "../src/main/opensubtitles.ts";
+import { choose, findSubtitle, movieHash, relocate, wanted } from "../src/main/opensubtitles.ts";
 import type { Item, MediaFile } from "../src/shared/types.ts";
 
 const item = (x: Partial<Item>) => ({ id: "a", kind: "serie", title: "Dark", genres: [], tags: [], files: [], review: "", status: "encours", addedAt: "", updatedAt: "", ...x }) as Item;
@@ -25,6 +25,19 @@ test("sous-titres : la saison écrite dans le titre d'un anime", () => {
   assert.deepEqual(w("JUJUTSU KAISEN Season 2"), ["JUJUTSU KAISEN", 2, 2]);
   assert.deepEqual(w("Vinland Saga 2nd Season"), ["Vinland Saga", 2, 2]);
   assert.deepEqual(w("Frieren"), ["Frieren", undefined, 2]);
+});
+test("sous-titres : saison et numéro rangés autrement par OpenSubtitles", () => {
+  const w = (title: string, episode: number) => wanted(item({ kind: "anime", title, total: 24 }), media({ season: undefined, episode }));
+  const eps = (season_number: number, from: number, n: number) => ({ season_number, episodes: Array.from({ length: n }, (_, k) => ({ episode_number: from + k })) });
+  const show = (title: string, ...seasons: object[]) => ({ attributes: { title, seasons } });
+  const at = (f: object[], x: ReturnType<typeof w>) => { const r = relocate(f, x); return r && [r.season, r.episode]; };
+  const mha = [show("my hero academia", eps(1, 1, 13), eps(8, 1, 11), eps(9, 1, 0)), show("my hero academia: vigilantes", eps(1, 1, 13))];
+  assert.deepEqual(at(mha, w("My Hero Academia FINAL SEASON", 10)), [8, 10]);
+  assert.equal(at(mha, w("My Hero Academia FINAL SEASON", 12)), undefined);
+  assert.deepEqual(at([show("jujutsu kaisen", eps(1, 1, 24), eps(2, 25, 23))], w("JUJUTSU KAISEN Season 2", 2)), [2, 26]);
+  assert.equal(at([mha[0], mha[0]], w("My Hero Academia FINAL SEASON", 10)), undefined);
+  assert.equal(w("Attack on Titan Season 3 Part 2", 1).part, true);
+  assert.equal(w("Attack on Titan Final Season", 1).part, false);
 });
 test("sous-titres : empreinte, clé jamais envoyée ailleurs, réutilisés ensuite, échec retenu", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "os-")), file = path.join(dir, "Dark.S01E02.mkv");
