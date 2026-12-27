@@ -50,6 +50,8 @@ export interface Item {
   trophies?: Trophies;
   source?: { catalog: string; id: string; url?: string };
   files: MediaFile[];
+  /** lecture en ligne d'un manga : la source choisie et où j'en suis */
+  scan?: Scan;
   /** secondes passées par jour : { "2026-12-25": 1800 } */
   readTime?: Record<string, number>;
   listenTime?: Record<string, number>;
@@ -58,6 +60,9 @@ export interface Item {
   /** corps du fichier markdown */
   review: string;
 }
+
+export interface ScanFound { source: string; manga: number; title: string; count: number }
+export interface Scan extends Omit<ScanFound, "count"> { /** chemin du chapitre */ chapter?: string; label?: string; position?: FilePosition }
 
 export interface CatalogResult {
   catalog: string;
