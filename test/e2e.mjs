@@ -423,8 +423,11 @@ try {
     await until("place connue", async () => parseInt(await page.locator(".rb-pct").innerText()) > 50); await page.waitForTimeout(400);
     const kept = (await view()).out.find((x) => x.y > 50).t;
     await closeReader(); await openLocalVideo().click();
-    const back = await until("reprise", async () => { const w = await view(); return w.out.length && w.out.some((x) => x.t === kept) && w; });
-    assert.ok(Math.abs(back.out.findIndex((x) => x.t === kept)) <= 2, kept);
+    await until("reprise", async () => (await view()).out.some((x) => x.t === kept));
+    await settle(); // les chapitres voisins se posent encore : on juge la place finale, pas une image en route
+    const back = await view();
+    const rank = back.out.findIndex((x) => x.t === kept);
+    assert.ok(rank >= 0 && rank <= 2, `${kept} : rang ${rank}`);
     await closeReader();
   });
   await step("lire en écoutant : analyse, surlignage, page qui suit, clic sur une phrase", async () => {
