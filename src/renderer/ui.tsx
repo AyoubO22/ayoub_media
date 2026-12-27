@@ -97,8 +97,8 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} className={wide ? "dialog wide" : "dialog"} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
-      <div className="dialog-in">
+    <dialog ref={ref} className={wide ? "fenetre wide" : "fenetre"} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="fenetre-in">
         <header><h2>{title}</h2><button className="icon" onClick={onClose} aria-label="Fermer"><X size={18} /></button></header>
         {children}
       </div>
