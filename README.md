@@ -7,13 +7,14 @@ Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, ave
 - **Vidéo** : mkv, mp4, avi, HEVC, AC3, DTS… choix de la langue, sous-titres internes ou `.srt`/`.ass`, reprise, épisode suivant.
 - **Anime** : lancement des épisodes avec `ani-cli`.
 - **Sous-titres en ligne** : pour tes films, séries et anime sans sous-titres dans ta langue, recherche sur OpenSubtitles avec ta clé, par empreinte du fichier puis par titre vérifié.
+- **Sur la télé** : un bouton du lecteur envoie la vidéo à une télé compatible AirPlay ; la lecture, la position et les sous-titres se commandent depuis le Mac.
 - **Épisodes** : prochain épisode à voir, avancement par saison, nouveaux épisodes et prochaines sorties sur l'accueil, suites d'anime (TVmaze et AniList), titres français avec une clé TheTVDB. L'app vérifie quand elle est ouverte.
 - **Audiolivres** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
 - **Suivi de lecture** : part lue, temps passé, temps restant estimé, jours d'affilée.
 - **Livres** : PDF et EPUB en lecture continue, avec teinte, taille, police, interligne et largeur de colonne, repères de chapitres, recherche, aperçu en tirant le curseur, et lire en écoutant.
 - **Recherche Z-Library** : cherche des EPUB et ouvre le livre choisi dans le lecteur intégré. Nécessite `brew install heartleo/tap/zlib-cli` puis `zlib login` dans Terminal.
-- **Mangas** : PDF, CBZ, CBR ou dossier d'images, en défilement ou page par page (simple ou double, de droite à gauche), avec aperçu en tirant le curseur et vue de toutes les pages.
+- **Mangas** : PDF, CBZ, CBR ou dossier d'images, comme un livre ouvert sur deux pages, page par page ou en défilement, de droite à gauche si besoin, avec aperçu en tirant le curseur et vue de toutes les pages.
 - **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, séries avec un nouvel épisode sur l'icône du Dock.
 - **PlayStation** : connexion sur la page de Sony, puis tous les jeux joués avec le temps de jeu, les trophées et les platines, remis à jour toutes les 6 heures. Les jetons de connexion restent sur le Mac (`playstation.json`, lisible par ton seul compte).
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.

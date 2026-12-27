@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
-import { ArrowLeft, Captions, ExternalLink, Gauge, Languages, Maximize, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, Settings2, SkipForward, Tv, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeft, Captions, ExternalLink, FolderOpen, Gauge, Languages, Maximize, Minus, Pause, PictureInPicture2, Play, Plus, RotateCcw, RotateCw, Search, Settings2, SkipForward, Tv, Volume2, VolumeX } from "lucide-react";
 import type { Track, VideoInfo } from "../../shared/types.ts";
 import { api, bridge, fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
@@ -347,6 +347,9 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     return () => clearInterval(t);
   }, [paused, cues, target]);
 
+  // sur la télé, seuls la lecture, la position et les sous-titres se commandent d'ici
+  const waitTv = Boolean(cast) && cast!.state !== "play", choosing = Boolean(cast) && cast!.state !== "prepare" && !cast!.tv && !cast!.busy && casting.current.picked;
+  const castText = !cast ? "" : cast.state === "prepare" ? "Préparation pour la télé" : cast.busy ? "Changement des sous-titres…" : cast.tv ? "Lecture sur la télé" : seeking || subBusy ? "Recherche des sous-titres…" : cast.state === "play" ? "La télé n'est plus connectée" : "Choisis ta télé";
   const still = cast?.state === "play" ? Boolean(cast.paused) : paused;
   const mine = lang2(settings.subLang), first = (l: string) => Number(Boolean(mine) && lang2(l) === mine);
   const subs = [...(info?.subs ?? []).map((s, i) => ({ id: s.id, name: trackName(s, i), text: s.text, lang: s.lang })).sort((a, b) => first(b.lang) - first(a.lang)), ...extra.map((e) => ({ id: e.id, name: e.title, text: true, lang: "" }))];
@@ -361,69 +364,73 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
       {info && !info.hasVideo && <div className="listen"><Cover item={item} /><h1>{file.label}</h1><p>{item.title}{item.creator ? `, ${item.creator}` : ""}</p></div>}
       {!cast && shownText.length > 0 && <div className={`subs ${look.edge} ${look.font}${look.low < 20 ? " bas" : ""}`} style={{ "--s": subSize, bottom: `${look.low}%`, color: look.color, "--fond": `rgb(0 0 0 / ${look.back}%)`, fontWeight: look.bold === "oui" ? 600 : 400 } as React.CSSProperties}>{shownText.map((t, i) => <p key={i}>{t}</p>)}</div>}
       {waiting && !error && <div className="spin" role="status" aria-label="Chargement" />}
-      {error && <div className="oops"><p>{error}</p><button onClick={external}><ExternalLink size={15} /> Ouvrir avec une autre app</button></div>}
-      {cast && <div className="oops cast" role="status">
-        <Tv size={34} />
-        <p>{cast.state === "prepare" ? `Préparation pour la télé… ${Math.round((cast.progress ?? 0) * 100)} %` : cast.busy ? "Changement des sous-titres…" : cast.tv ? "Lecture sur la télé" : seeking || subBusy ? "Recherche des sous-titres…" : "Choisis ta télé dans la liste."}</p>
-        {cast.state !== "prepare" && !cast.tv && !cast.busy && casting.current.picked && <button onClick={(e) => castPick(e.currentTarget)}>Choisir la télé</button>}
-        <button onClick={async () => { const played = cast.state === "play"; const t = await run(api.castStop()); setCast(null); pos.flush(); if (played && t) seek(t, true); }}>{cast.state === "prepare" ? "Annuler" : "Arrêter"}</button>
+      {error && <div className="oops"><p>{error}</p><button onClick={external}><ExternalLink size={16} /> Ouvrir avec une autre app</button></div>}
+      {cast && <div className="cast">
+        <Tv size={40} strokeWidth={1.5} />
+        <h2 role="status">{castText}</h2>
+        <span className="bar" role="progressbar" aria-label="Préparation" aria-valuenow={Math.round((cast.progress ?? 0) * 100)} hidden={cast.state !== "prepare"}><i style={{ width: `${(cast.progress ?? 0) * 100}%` }} /></span>
+        <span className="row">
+          {choosing && <button className="primary" onClick={(e) => castPick(e.currentTarget)}>Ouvrir la liste</button>}
+          <button onClick={async () => { const played = cast.state === "play"; const t = await run(api.castStop()); setCast(null); pos.flush(); if (played && t) seek(t, true); }}>{cast.state === "play" ? "Arrêter" : "Annuler"}</button>
+        </span>
       </div>}
       <header className="r-top">
-        <button className="icon" onClick={onClose} aria-label="Fermer le lecteur"><ArrowLeft size={20} /></button>
-        <b>{item.title}</b><span>{item.files.length > 1 ? file.label : ""}</span>
+        <button className="icon" onClick={onClose} aria-label="Fermer le lecteur" title="Fermer le lecteur"><ArrowLeft size={20} /></button>
+        <span className="film"><b>{item.title}</b>{(item.files.length > 1 || remoteUrl) && <small>{file.label}</small>}</span>
       </header>
       <footer className="r-bot">
-        <div className="seek">
-          <span>{clock(time)}</span>
-          <input type="range" min={0} max={duration || 1} step={1} value={Math.min(time, duration || 1)} aria-label="Position" aria-valuetext={`${clock(time)} sur ${clock(duration)}`} style={{ "--p": `${duration ? (time / duration) * 100 : 0}%` } as React.CSSProperties} onChange={(e) => seek(Number(e.target.value))} />
-          <span>-{clock(duration - time)}</span>
-        </div>
         <div className="ctl">
           <div className="row">
-            <button className="icon" aria-label={muted ? "Remettre le son" : "Couper le son"} onClick={() => setMuted(!muted)}>{muted || !volume ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
-            <input className="vol" type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Volume" style={{ "--p": `${(muted ? 0 : volume) * 100}%` } as React.CSSProperties} onChange={(e) => { setMuted(false); setVolume(Number(e.target.value)); }} />
+            <button className="icon" aria-label={muted ? "Remettre le son" : "Couper le son"} disabled={Boolean(cast)} onClick={() => setMuted(!muted)}>{muted || !volume ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
+            <input className="vol" type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="Volume" disabled={Boolean(cast)} style={{ "--p": `${(muted ? 0 : volume) * 100}%` } as React.CSSProperties} onChange={(e) => { setMuted(false); setVolume(Number(e.target.value)); }} />
           </div>
           <div className="row mid">
-            <button className="icon" aria-label="Reculer de 10 secondes" onClick={() => step(-10)}><RotateCcw size={22} /></button>
-            <button className="icon play" aria-label={still ? "Lecture" : "Pause"} onClick={toggle}>{still ? <Play size={26} fill="currentColor" /> : <Pause size={26} fill="currentColor" />}</button>
-            <button className="icon" aria-label="Avancer de 10 secondes" onClick={() => step(10)}><RotateCw size={22} /></button>
+            <button className="icon" aria-label="Reculer de 10 secondes" disabled={waitTv} onClick={() => step(-10)}><RotateCcw size={20} /></button>
+            <button className="icon play" aria-label={still ? "Lecture" : "Pause"} disabled={waitTv} onClick={toggle}>{still ? <Play size={24} fill="currentColor" /> : <Pause size={24} fill="currentColor" />}</button>
+            <button className="icon" aria-label="Avancer de 10 secondes" disabled={waitTv} onClick={() => step(10)}><RotateCw size={20} /></button>
             {onNext && <button className="icon" aria-label="Suivant" title="Suivant" onClick={onNext}><SkipForward size={20} /></button>}
           </div>
           <div className="row end">
-            {(info?.audio.length ?? 0) > 1 && <Pop icon={<Languages size={18} />} label="Audio" on={menu === "audio"} toggle={() => setMenu(menu === "audio" ? "" : "audio")}>
+            {(info?.audio.length ?? 0) > 1 && <Pop icon={<Languages size={18} />} label="Audio" off={Boolean(cast)} on={menu === "audio"} toggle={() => setMenu(menu === "audio" ? "" : "audio")}>
               {info!.audio.map((t, i) => <button key={i} aria-pressed={audio === i} onClick={() => { setMenu(""); const t0 = now(); void load(info!.direct && i === 0 ? "direct" : mode === "direct" ? (info!.copyVideo ? "copy" : "h264") : mode, i, t0); }}>{trackName(t, i)}</button>)}
             </Pop>}
             {info?.hasVideo && <Pop icon={<Captions size={18} />} label="Sous-titres" on={menu === "sub" || menu === "look"} wide={menu === "look"} toggle={() => setMenu(menu === "sub" || menu === "look" ? "" : "sub")}>
               {menu === "look" ? <span className="sub-look">
-                <button onClick={() => setMenu("sub")}><ArrowLeft size={15} /> Sous-titres</button>
+                <header><button className="icon" aria-label="Revenir aux sous-titres" title="Revenir aux sous-titres" onClick={() => setMenu("sub")}><ArrowLeft size={16} /></button><b>Allure des sous-titres</b></header>
                 <Slide label="Taille" min={0.6} max={3} step={0.1} value={subSize} show={`${Math.round(subSize * 100)} %`} onChange={setSubSize} />
                 <Slide label="Hauteur" min={2} max={85} value={look.low} show={`${look.low} %`} onChange={(low) => setLook({ ...look, low })} />
                 <span className="hues" role="group" aria-label="Couleur">{COLORS.map(([c, l]) => <button key={c} aria-label={l} title={l} aria-pressed={look.color === c} style={{ background: c }} onClick={() => setLook({ ...look, color: c })} />)}<input type="color" aria-label="Autre couleur" title="Autre couleur" value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value })} /></span>
                 <Choice label="Fond" value={look.back} onChange={(back) => setLook({ ...look, back })} options={[["0", "Aucun"], ["55", "Léger"], ["90", "Noir"]]} />
-                <Choice label="Bord des lettres" value={look.edge} onChange={(edge) => setLook({ ...look, edge })} options={[["sans-bord", "Aucun"], ["ombre", "Ombre"], ["contour", "Contour"]]} />
+                <Choice label="Bord" value={look.edge} onChange={(edge) => setLook({ ...look, edge })} options={[["sans-bord", "Aucun"], ["ombre", "Ombre"], ["contour", "Contour"]]} />
                 <Choice label="Police" value={look.font} onChange={(font) => setLook({ ...look, font })} options={[["sans", "Simple"], ["ronde", "Ronde"], ["serif", "Livre"]]} />
                 <Choice label="Gras" value={look.bold} onChange={(bold) => setLook({ ...look, bold })} options={[["oui", "Oui"], ["non", "Non"]]} />
-                <button onClick={() => { setLook({}); setSubSize(1); }}><RotateCcw size={14} /> Remettre par défaut</button>
+                <button className="link" onClick={() => { setLook({}); setSubSize(1); }}>Remettre par défaut</button>
               </span> : <>
-                <button onClick={() => setMenu("look")}><Settings2 size={15} /> Taille, couleur, position…</button>
-                {sub && <div className="tune"><span>Décalage</span><button aria-label="Sous-titres plus tôt" onClick={() => setDelay((d) => +(d + 0.25).toFixed(2))}>−</button><b>{(-delay || 0).toLocaleString("fr")} s</b><button aria-label="Sous-titres plus tard" onClick={() => setDelay((d) => +(d - 0.25).toFixed(2))}>+</button></div>}
                 {subBusy && <p>Lecture des sous-titres. Sur un gros fichier, ça peut prendre une minute la première fois.</p>}
                 <button aria-pressed={!sub} onClick={() => setSub("")}>Aucun</button>
                 {subs.map((s) => <button key={s.id} disabled={!s.text} title={s.text ? "" : "Sous-titres en images : ouvre ce film avec une autre app pour les voir."} aria-pressed={sub === s.id} onClick={() => setSub(s.id)}>{s.name}{!s.text && " (images)"}</button>)}
-                <button onClick={async () => { const p = await run(api.pickSubtitle()); if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }}>Choisir un fichier…</button>
-                {settings.openSubtitlesKey && <button disabled={seeking} onClick={() => void online(lang2(settings.subLang) || "fr", true)}>{seeking ? "Recherche en ligne…" : "Chercher sur OpenSubtitles"}</button>}
+                <hr />
+                <button aria-label="Choisir un fichier de sous-titres…" onClick={async () => { const p = await run(api.pickSubtitle()); if (p) { setExtra((x) => [...x.filter((y) => y.id !== p.id), p]); setSub(p.id); } }}><FolderOpen size={14} /> Choisir un fichier…</button>
+                {settings.openSubtitlesKey && <button disabled={seeking} onClick={() => void online(lang2(settings.subLang) || "fr", true)}><Search size={14} /> {seeking ? "Recherche en ligne…" : "Chercher sur OpenSubtitles"}</button>}
+                <button disabled={Boolean(cast)} title={cast ? "La télé choisit l'allure de ses sous-titres." : undefined} onClick={() => setMenu("look")}><Settings2 size={14} /> Taille, couleur, position…</button>
+                {sub && <div className="tune"><span>Décalage</span><button className="icon" aria-label="Sous-titres plus tôt" onClick={() => setDelay((d) => +(d + 0.25).toFixed(2))}><Minus size={14} /></button><b>{(-delay || 0).toLocaleString("fr")} s</b><button className="icon" aria-label="Sous-titres plus tard" onClick={() => setDelay((d) => +(d - 0.25).toFixed(2))}><Plus size={14} /></button></div>}
               </>}
             </Pop>}
-            <Pop icon={<Gauge size={18} />} label="Vitesse" on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
-            {bridge.mac && info?.hasVideo && <button ref={tvButton} className="icon" aria-label="Regarder sur la télé" title="Regarder sur la télé" disabled={Boolean(cast)} onClick={() => void startCast()}><Tv size={18} /></button>}
-            {info?.hasVideo && <button className="icon" aria-label="Image dans l'image" title="Image dans l'image" onClick={() => void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current?.requestPictureInPicture().catch(() => {}))}><PictureInPicture2 size={18} /></button>}
+            <Pop icon={<Gauge size={18} />} label="Vitesse" off={Boolean(cast)} on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
+            {bridge.mac && info?.hasVideo && <button ref={tvButton} className={cast ? "icon on" : "icon"} aria-label="Regarder sur la télé" title="Regarder sur la télé" disabled={Boolean(cast)} onClick={() => void startCast()}><Tv size={18} /></button>}
+            {info?.hasVideo && <button className="icon" aria-label="Image dans l'image" title="Image dans l'image" disabled={Boolean(cast)} onClick={() => void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current?.requestPictureInPicture().catch(() => {}))}><PictureInPicture2 size={18} /></button>}
             <button className="icon" aria-label="Plein écran" title="Plein écran" onClick={toggleFull}><Maximize size={18} /></button>
           </div>
+        </div>
+        <div className="seek">
+          <span>{clock(time)}</span>
+          <input type="range" min={0} max={duration || 1} step={1} value={Math.min(time, duration || 1)} aria-label="Position" disabled={waitTv} aria-valuetext={`${clock(time)} sur ${clock(duration)}`} style={{ "--p": `${duration ? (time / duration) * 100 : 0}%` } as React.CSSProperties} onChange={(e) => seek(Number(e.target.value))} />
+          <span>-{clock(duration - time)}</span>
         </div>
       </footer>
     </div>
   );
 }
-function Pop({ icon, label, on, toggle, wide, children }: { wide?: boolean; icon: React.ReactNode; label: string; on: boolean; toggle(): void; children: React.ReactNode }) {
-  return <span className="menu"><button className="icon" aria-label={label} title={label} aria-expanded={on} onClick={toggle}>{icon}</button>{on && <span className={wide ? "menu-list wide" : "menu-list"}>{children}</span>}</span>;
+function Pop({ icon, label, on, toggle, wide, off, children }: { wide?: boolean; off?: boolean; icon: React.ReactNode; label: string; on: boolean; toggle(): void; children: React.ReactNode }) {
+  return <span className="menu"><button className="icon" aria-label={label} title={label} aria-expanded={on} disabled={off} onClick={toggle}>{icon}</button>{on && <span className={wide ? "menu-list wide" : "menu-list"}>{children}</span>}</span>;
 }

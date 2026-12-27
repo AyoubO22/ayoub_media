@@ -74,7 +74,9 @@ const volet = async (n) => { await nav("Réglages"); await page.locator(".volets
 const step = async (name, f) => { const part = name.startsWith("*") ? "*" : VIDEO.test(name) ? "video" : /^(lire en écoutant|epub long)/.test(name) ? "voix" : /^(manga|dossier|pdf|epub)/.test(name) ? "lecteurs" : "reste"; if (only && part !== only && (part !== "*" || only === "voix")) return; const t = Date.now(); try { await f(); console.log(`ok  ${name} (${Date.now() - t} ms)`); } catch (e) { process.exitCode = 1; console.log(`KO  ${name}\n    ${e.message}`); await shot(`echec-${name.replace(/\W+/g, "-")}`); await page.keyboard.press("Escape").catch(() => {}); await page.locator(".reader .r-top .icon").first().click({ timeout: 1000 }).catch(() => {}); } };
 const openSheet = async (kind, title) => { await nav(kind); await page.getByRole("button", { name: "Grille" }).click(); await page.locator(".card").filter({ has: page.locator("b", { hasText: title }) }).click(); };
 const place = (re, timeout = 15_000) => page.locator(".rb-pct", { hasText: re }).waitFor({ timeout });
-const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); };
+/** Le livre est posé (ou rentré) : plus de pochette en vol, aucune restée cachée. */
+const landed = () => until("livre posé", () => page.evaluate(() => !document.querySelector(".book-fly, .reader:is(.arriving, .opening, .leaving)") && [...document.querySelectorAll(".cover")].every((n) => n.style.visibility !== "hidden")));
+const closeReader = async () => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Fermer le lecteur" }).click(); await page.locator(".reader").waitFor({ state: "detached" }); await landed(); };
 const openLocalVideo = () => page.locator(".hero .primary:not(.streaming-start)");
 
 try {
@@ -276,6 +278,17 @@ try {
   await step("manga cbz : défilement, page par page de droite à gauche, reprise, tome suivant", async () => {
     await openSheet("Mangas", "Sora");
     await openLocalVideo().click();
+    // par défaut, un livre ouvert : la couverture se rabat, puis il ne reste que les pages
+    await until("couverture rabattue", () => page.evaluate(() => !!document.querySelector(".book-fly.livre")), 5000);
+    await landed(); await pill("1 / 6");
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".mg-side")].map((n) => n.className)), ["mg-side r garde", "mg-side l"]);
+    await page.waitForTimeout(400); await shot("06-manga-ouvert");
+    // fermer pendant l'ouverture : la pochette revient, rien ne reste caché
+    await closeReader();
+    await openLocalVideo().click(); await page.waitForTimeout(250); await page.keyboard.press("Escape");
+    await until("ouverture annulée", async () => !(await page.locator(".reader").count())); await landed();
+    await openLocalVideo().click(); await landed();
+    await tune("Défilement");
     await until("bande", async () => (await page.locator(".pages.bande [data-p]").count()) === 6 && (await page.locator(".pages.bande img").count()) >= 2);
     await pill("1 / 6"); await page.waitForTimeout(900); await shot("06-manga");
     await page.mouse.move(500, 400); await page.mouse.wheel(0, 1500);
@@ -308,7 +321,7 @@ try {
     try {
       const mine = async () => (await item("Essai Scan : suite"));
       await openSheet("Mangas", "Essai Scan"); await page.getByRole("button", { name: "Lire en ligne" }).click();
-      await page.getByText("Source A, 3 chapitres ou tomes").waitFor(); assert.equal(await page.locator("dialog .places li").count(), 1); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("dialog")).borderRadius), "26px"); await shot("06-scans-sources");
+      await page.getByText("Source A, 3 chapitres ou tomes").waitFor(); assert.equal(await page.locator("dialog .places li").count(), 1); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("dialog")).borderRadius), "22px"); await shot("06-scans-sources");
       await page.getByText("Source A, 3 chapitres ou tomes").click();
       await page.locator(".rb-title", { hasText: "Chapitre 1" }).waitFor(); await pill("1 / 3");
       await until("image", () => page.evaluate(() => document.querySelector(".manga img")?.naturalWidth > 100));
@@ -371,7 +384,11 @@ try {
     await page.getByLabel("Chercher dans le livre").press("Enter");
     await place(/^9 /);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Apparence du texte" }).click(); await page.getByRole("button", { name: "Sépia" }).click(); await page.waitForTimeout(300); await shot("07-pdf");
+    await page.getByRole("button", { name: "Apparence du texte" }).click(); for (const n of ["Sombre", "Sépia"]) { // la page se détache toujours du fond
+      await page.getByRole("button", { name: n }).click(); await page.waitForTimeout(300);
+      assert.notEqual(...await page.evaluate(() => [".pdfViewer .page", ".rd"].map((q) => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = getComputedStyle(document.querySelector(q)).backgroundColor; c.fillRect(0, 0, 1, 1); return c.getImageData(0, 0, 1, 1).data.join(); })), n);
+      await shot(n === "Sombre" ? "07-pdf-sombre" : "07-pdf");
+    }
     await page.keyboard.press("Escape");
     await closeReader();
     await until("position", async () => (await item("Le Phare")).files.some((f) => f.position?.value === 9));
@@ -389,7 +406,7 @@ try {
     await frame().getByText("Chapitre 1").waitFor();
     assert.equal(await page.evaluate(() => window.PWNED), undefined);
     // la pochette s'est posée sur la page puis a disparu, sans rien laisser de caché
-    await until("pochette devenue page", async () => page.evaluate(() => !document.querySelector(".book-fly, .reader.arriving") && [...document.querySelectorAll(".cover")].every((n) => n.style.visibility !== "hidden")));
+    await landed();
     await page.waitForTimeout(900); await shot("08-epub");
     // tout le livre défile d'un seul tenant, chapitre après chapitre
     await page.mouse.move(600, 400);
@@ -847,7 +864,7 @@ try {
     await page.locator(".places", { hasText: "droit à l'épisode 8" }).waitFor(); await page.waitForTimeout(300); await shot("16-en-ligne");
     // le lecteur PDF, préchargé, apporte ses styles : ils ne doivent pas repeindre nos fenêtres
     await until("styles du lecteur PDF", () => page.evaluate(() => [...document.styleSheets].some((c) => { try { return [...c.cssRules].some((r) => r.selectorText === ".pdfViewer" || r.cssText.startsWith(".pdfViewer")); } catch { return false; } })));
-    assert.deepEqual(await page.locator("dialog[open]").evaluate((d) => { const p = document.createElement("i"); p.style.background = "var(--bg)"; d.append(p); const want = getComputedStyle(p).backgroundColor; p.remove(); const c = getComputedStyle(d); return [c.backgroundColor === want, c.borderTopWidth, c.borderRadius]; }), [true, "0px", "26px"]);
+    assert.deepEqual(await page.locator("dialog[open]").evaluate((d) => { const p = document.createElement("i"); p.style.background = "var(--bg)"; d.append(p); const want = getComputedStyle(p).backgroundColor; p.remove(); const c = getComputedStyle(d); return [c.backgroundColor === want, c.borderTopWidth, c.borderRadius]; }), [true, "0px", "22px"]);
     // un nom très long reste dans la fenêtre
     const wide = await page.locator(".places").evaluate((u) => { const [b, m] = [u.querySelector("b"), u.querySelector("small")], keep = [b.textContent, m.textContent], d = u.closest("dialog"); b.textContent = "Un nom de plateforme vraiment très long ".repeat(3); m.textContent = "Un.titre.sans.espaces.".repeat(12); const r = u.querySelector("button").getBoundingClientRect(), over = d.scrollWidth - d.clientWidth, out = r.right - d.getBoundingClientRect().right; [b.textContent, m.textContent] = keep; return [over, out < 0]; });
     assert.deepEqual(wide, [0, true]);

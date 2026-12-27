@@ -188,8 +188,8 @@ export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: st
       <section className="ap" aria-label="En écoute">
         <button className="ap-what" aria-label={`Ouvrir le lecteur : ${item.title}`} onClick={() => setBig(!big)}><Cover item={item} /><span><b>{item.title}</b><small>{mark?.title}</small></span></button>
         <button className="icon" aria-label="Reculer de 15 s" onClick={() => skip(-15)}><RotateCcw size={18} /></button>{playBtn(18)}<button className="icon" aria-label="Avancer de 30 s" onClick={() => skip(30)}><RotateCw size={18} /></button>
-        <div className="seek"><span>{clock(time)}</span>{big ? <span className="grow" /> : seek}<span>{book ? `${span(remaining / speed)} restantes` : `-${clock(duration - time)}`}</span></div>
-        {sleep && <small>{sleepLabel}</small>}
+        {big ? <span className="grow" /> : <><div className="seek"><span>{clock(time)}</span>{seek}<span>{book ? `${span(remaining / speed)} restantes` : `-${clock(duration - time)}`}</span></div>
+          {sleep && <small>{sleepLabel}</small>}</>}
         <button className="icon" aria-label={big ? "Réduire" : "Agrandir"} onClick={() => setBig(!big)}>{big ? <ChevronDown size={18} /> : <ChevronUp size={18} />}</button>
         <button className="icon" aria-label="Arrêter l'écoute" onClick={() => listen(null)}><X size={18} /></button>
       </section>

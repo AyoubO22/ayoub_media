@@ -2,6 +2,9 @@
 export interface Face { i: number; /** moitié d'une planche double : 0 à gauche, 1 à droite */ half?: 0 | 1 }
 export interface Spread { first: Face | null; second: Face | null }
 
+/** Deux pages côte à côte ne tiennent que dans une place plus large que haute. */
+export const facing = (w: number, h: number) => w > h * 1.05;
+
 export function spreadsOf(count: number, o: { double: boolean; rtl: boolean; cover: boolean; wide(i: number): boolean }): Spread[] {
   const out: Spread[] = [];
   if (!o.double) {

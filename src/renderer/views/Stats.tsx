@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { KINDS, kindInfo, totalTime } from "../../shared/kinds.ts";
 import type { Item, Kind } from "../../shared/types.ts";
-import { heat, useGlide } from "../look.ts";
+import { useGlide } from "../look.ts";
 import { useStore } from "../store.tsx";
-import { Head, Line, Stars, Tile, span } from "../ui.tsx";
+import { Head, Line, Stars, Tile, Tools, span } from "../ui.tsx";
 import { useStored } from "../readers/common.tsx";
 import { Bubbles } from "./Bubbles.tsx";
 
@@ -13,7 +13,7 @@ function Bars({ title, data, empty }: { title: string; data: { label: string; fu
     <figure className="chart">
       <figcaption>{title}</figcaption>
       {max ? <ol className="bars">{data.map((d, k) => (
-        <li key={d.full} tabIndex={0} aria-label={`${d.full} : ${d.n}`}><span className="tip">{d.full} : {d.n}</span><em>{d.n || ""}</em><i style={{ height: `${(d.n / max) * 100}%`, background: heat(0.3 + 0.42 * (d.n / max)), "--n": k } as React.CSSProperties} /><span>{d.label}</span></li>
+        <li key={d.full} tabIndex={0} aria-label={`${d.full} : ${d.n}`}><span className="tip">{d.full} : {d.n}</span><em>{d.n || ""}</em><i style={{ height: `${(d.n / max) * 100}%`, "--n": k } as React.CSSProperties} /><span>{d.label}</span></li>
       ))}</ol> : <p className="none">{empty}</p>}
     </figure>
   );
@@ -61,8 +61,8 @@ export function Stats() {
         <ul className="lines kinds">{kinds.map(({ k, l }) => <li key={k.id}><button className="line" onClick={() => go(k.id)}><span><b>{k.plural}</b>{avg(l) !== "–" && <small>{avg(l)} de moyenne</small>}</span><b>{l.length}</b></button></li>)}</ul></>}
       </section>
       <section className="pane right" aria-label="En images">
-        <div className="tools">{seg(tab, setTab, [["bulles", "Bulles"], ["graphiques", "Graphiques"]], "Affichage")}
-          {tab === "bulles" ? seg(by, setBy, [["type", "Par type"], ["genre", "Par genre"]], "Classer") : years.length > 1 && <select aria-label="Année" value={y} onChange={(e) => setYear(e.target.value)}>{years.map((v) => <option key={v}>{v}</option>)}</select>}</div>
+        <Tools>{seg(tab, setTab, [["bulles", "Bulles"], ["graphiques", "Graphiques"]], "Affichage")}
+          {tab === "bulles" ? seg(by, setBy, [["type", "Par type"], ["genre", "Par genre"]], "Classer") : years.length > 1 && <select aria-label="Année" value={y} onChange={(e) => setYear(e.target.value)}>{years.map((v) => <option key={v}>{v}</option>)}</select>}</Tools>
         {tab === "bulles" ? (bubbles.length ? <Bubbles list={bubbles} onPick={(id) => (by === "genre" ? setQuery(id) : go(kindInfo(id as Kind).id))} /> : <p className="none">{by === "genre" ? "Pas encore de genres sur tes fiches." : "Ajoute une première œuvre pour voir les bulles."}</p>)
           : <><Bars title={`Terminées en ${y}, par mois`} data={months} empty="Rien de terminé cette année-là." /><Bars title="Répartition de mes notes" data={notes} empty="Note une première œuvre pour voir la répartition." /></>}
       </section>

@@ -4,12 +4,12 @@ import { LayoutGrid, SkipForward, X } from "lucide-react";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Stars } from "../ui.tsx";
-import { nameOf, pagesOf, spreadsOf, type Face } from "../../shared/spreads.ts";
+import { facing, nameOf, pagesOf, spreadsOf, type Face } from "../../shared/spreads.ts";
 import { Bar, Choice, LookIcon, Pop, Rail, Scrub, Slide, GROUND, stored } from "./chrome.tsx";
 import { closeOr, toggleFull, useIdle, useKeys, usePosition, useStored, type ReaderProps } from "./common.tsx";
 import { openPages, type PageImage, type PageSource } from "./pages.ts";
 
-type Mode = "auto" | "simple" | "double" | "bande";
+type Mode = "simple" | "double" | "bande";
 const WIDTH: Record<string, number> = { etroite: 560, moyenne: 780, large: 1100 };
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
@@ -49,7 +49,7 @@ export function MangaReader(props: ReaderProps) {
 function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSource }) {
   const { run, play } = useStore();
   const count = src.count, after = file.id.startsWith("web~") ? "Chapitre suivant" : "Tome suivant";
-  const [mode, setMode] = useStored<Mode>("bd-lecture", "bande");
+  const [mode, setMode] = useStored<Mode>("bd-vue", "double");
   // les mangas se lisent de droite à gauche
   const [rtl, setRtl] = useStored(`bd-sens-${item.id}`, item.kind === "manga");
   const [cover, setCover] = useStored(`bd-couv-${item.id}`, true);
@@ -69,7 +69,7 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
   const stage = useRef<HTMLDivElement>(null);
 
   const scroll = mode === "bande";
-  const double = mode === "double" || (mode === "auto" && size.w / size.h > 1.12);
+  const double = mode === "double" && facing(size.w, size.h);
   const spreads = useMemo(() => spreadsOf(count, { double, rtl, cover, wide: (i) => Boolean(wide[i]) }), [count, double, rtl, cover, wide]);
   const at = Math.max(0, spreads.findIndex((s) => pagesOf(s).includes(page)));
   const spread = spreads[at];
@@ -123,7 +123,8 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
   const calm = useMemo(() => matchMedia("(prefers-reduced-motion: reduce)").matches, []);
   const ended = () => { const n = stage.current; return Boolean(n && n.scrollTop + n.clientHeight >= n.scrollHeight - 4); };
   const over = () => { if (onNext) onNext(); else setEnding(true); };
-  const show = (k: number) => { setPage(pagesOf(spreads[k])[0]); if (zoom.current.k > 1) setZoom(1, 0, 0); };
+  const turned = useRef(false);
+  const show = (k: number) => { turned.current = true; setPage(pagesOf(spreads[k])[0]); if (zoom.current.k > 1) setZoom(1, 0, 0); };
   const move = (d: 1 | -1) => {
     if (ending) { if (d < 0) setEnding(false); return; }
     if (scroll) { if (d > 0 && ended()) { over(); return; } stage.current?.scrollBy({ top: d * stage.current.clientHeight * 0.85, behavior: calm ? "auto" : "smooth" }); return; }
@@ -203,21 +204,22 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
 
   const label = scroll ? String(page + 1) : nameOf(spread);
   const [paper, ink] = GROUND[ground];
+  const guard = double && (at === 0 || at === spreads.length - 1);
   const side = (name: "first" | "second") => {
     const left = (name === "first") !== rtl, face = spread?.[name] ?? null;
-    return <div className={`mg-side ${left ? "l" : "r"}${face ? "" : " none"}`} style={{ width: pw, height: ph, left: left ? 0 : pw }}><Sheet src={src} face={face} w={pw} h={ph} left={left} /></div>;
+    return <div className={`mg-side ${left ? "l" : "r"}${face ? "" : guard ? " garde" : " none"}`} style={{ width: pw, height: ph, left: left ? 0 : pw }}><Sheet src={src} face={face} w={pw} h={ph} left={left} /></div>;
   };
-  // une page seule se met au milieu
-  const shift = !spread ? 0 : !double ? (rtl ? pw / 2 : -pw / 2) : spread.first && spread.second ? 0 : (spread.first ? 1 : -1) * (rtl ? -1 : 1) * (pw / 2);
+  // au début et à la fin, l'autre côté du livre est le dos de la couverture ; ailleurs, une page seule se met au milieu
+  const shift = !spread || guard ? 0 : !double ? (rtl ? pw / 2 : -pw / 2) : spread.first && spread.second ? 0 : (spread.first ? 1 : -1) * (rtl ? -1 : 1) * (pw / 2);
   const pageAt = (p: number) => Math.round(p * (count - 1));
   const tomes = item.files.length > 1 ? item.files.map((x) => ({ label: x.label, depth: 0 })) : [];
 
   return (
-    <div className={`rd manga${idle ? " idle" : ""}`} style={{ "--paper": paper, "--inked": ink, "--warm": warm / 100, "--col": `${WIDTH[column]}px`, colorScheme: ground === "clair" ? "light" : "dark" } as React.CSSProperties}>
+    <div className={`rd manga${idle ? " idle" : ""}`} data-rtl={rtl} style={{ "--paper": paper, "--inked": ink, "--warm": warm / 100, "--col": `${WIDTH[column]}px`, colorScheme: ground === "clair" ? "light" : "dark" } as React.CSSProperties}>
       <Bar item={item} sub={item.files.length > 1 ? file.label : undefined} place={`${label} / ${count}`} toc={toc} onToc={tomes.length ? () => setToc(!toc) : undefined} onClose={onClose}>
         <button className="icon" aria-label="Toutes les pages" title="Toutes les pages" aria-pressed={all} onClick={() => setAll(!all)}><LayoutGrid size={17} /></button>
         <Pop label="Réglages de lecture" icon={LookIcon} open={tune} setOpen={setTune}>
-          <Choice label="Lecture" value={mode} onChange={(v) => setMode(v as Mode)} options={[["bande", "Défilement"], ["simple", "Une page"], ["double", "Double"]]} />
+          <Choice label="Lecture" value={mode} onChange={(v) => setMode(v as Mode)} options={[["double", "Double"], ["simple", "Une page"], ["bande", "Défilement"]]} />
           {scroll ? <Choice label="Largeur" value={column} onChange={setColumn} options={[["etroite", "Étroite"], ["moyenne", "Moyenne"], ["large", "Large"]]} />
             : <Choice label="Sens" value={rtl ? "rtl" : "ltr"} onChange={(v) => setRtl(v === "rtl")} options={[["rtl", "Droite à gauche"], ["ltr", "Gauche à droite"]]} />}
           {double && !scroll && <Choice label="Couverture" value={cover ? "seule" : "paire"} onChange={(v) => setCover(v === "seule")} options={[["seule", "Seule"], ["paire", "Avec la suivante"]]} />}
@@ -230,7 +232,7 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
       <div ref={stage} className={scroll ? "pages bande" : "mg-stage"} onLoadCapture={(e) => { const r = (e.target as Element).closest(".mg-band, .mg-side")?.getBoundingClientRect(); if (r && r.bottom > 80 && r.top < innerHeight / 2) bookReady(); }} data-page={page + 1} onPointerDown={down} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up}
         onDoubleClick={(e) => { if (!scroll && !(e.target as HTMLElement).closest("button")) { if (zoomed) setZoom(1, 0, 0, true); else { const x = e.clientX / size.w; if (x > 0.3 && x < 0.7) zoomAt(2.2, e.clientX, e.clientY, true); } } }}>
         {scroll ? <>{Array.from({ length: count }, (_, i) => <Band key={i} src={src} i={i} ratio={ratio} />)}<div className="mg-foot"><button className="primary" onClick={over}>{onNext ? after : "Terminer"}</button></div></>
-          : <div ref={lens} className={zoomed ? "mg-lens zoomed" : "mg-lens"}><div key={at} className="mg-book" style={{ width: pw * 2, height: ph, translate: `${shift}px 0` }}>{side("first")}{side("second")}</div></div>}
+          : <div ref={lens} className={zoomed ? "mg-lens zoomed" : "mg-lens"}><div key={at} className={turned.current ? "mg-book turned" : "mg-book"} style={{ width: pw * 2, height: ph, translate: `${shift}px 0` }}>{side("first")}{side("second")}</div></div>}
       </div>
       <Rail item={item} marks={tomes} current={item.files.indexOf(file)} open={toc} setOpen={setToc} onGo={(i) => { if (item.files[i] !== file) play({ item: item.id, file: item.files[i].id }); }} />
       {count > 1 && <Scrub name="Page" value={page / (count - 1)} steps={count - 1} onGo={(p) => jump(pageAt(p))} peek={async (p) => { const i = pageAt(p); return { title: `Page ${i + 1}`, right: `sur ${count}`, img: await src.thumb(i).catch(() => undefined) }; }} />}

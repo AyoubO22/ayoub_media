@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, ExternalLink, X } from "lucide-react";
+import { BookOpen, Check, ExternalLink, Play } from "lucide-react";
 import type { Item, Online as Found, Scan, ScanFound } from "../../shared/types.ts";
 import { code, follow, out } from "../../shared/episodes.ts";
-import { PLATFORMS, brand } from "../../shared/platforms.ts";
+import { fluxLine } from "../../shared/flux.ts";
+import { PLATFORMS } from "../../shared/platforms.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Dialog } from "../ui.tsx";
@@ -30,16 +31,14 @@ export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void })
     await run(api.openUrl(url));
     onClose();
   };
-  const mine = settings.platforms.map(brand);
   return (
-    <Dialog title="Regarder en ligne" onClose={onClose}>
-      <p className="hint">{item.title}{next?.label ? `, ${next.label.toLowerCase()}` : ""}. S'ouvre dans ton navigateur.</p>
-      {!found ? <p>Recherche des plateformes…</p> : <>
+    <Dialog title="Regarder en ligne" sub={about(item, next)} onClose={onClose}>
+      {!found ? <Waiting label="Recherche des plateformes" rows={3} /> : <>
         {found.places.some((p) => p.maybe) && <p>{found.failed ? "Les catalogues ne répondent pas. Vérifie ta connexion." : item.kind === "anime" || settings.tmdbKey ? "Aucune plateforme connue pour ce titre." : "Avec une clé TMDB, l'app sait quelles plateformes l'ont dans ton pays."} En attendant, tu peux le chercher ici :</p>}
-        {found.places.length ? <ul className="places">{found.places.map((p) => (
-          <li key={p.site}><button onClick={() => void visit(p.url)}><b>{p.site}</b><small>{[p.free && "gratuit", p.paid && "location ou achat", p.episode ? `droit à l'épisode ${p.episode}` : p.via === "recherche" ? "ouvre sa recherche" : p.via === "liste" ? "voir sur TMDB" : "ouvre la page du titre", mine.includes(brand(p.site)) && "ta plateforme"].filter(Boolean).join(", ")}</small><ExternalLink size={15} /></button></li>
+        {found.places.length ? <ul className="rows places">{found.places.map((p) => (
+          <li key={p.site}><button onClick={() => void visit(p.url)}><span><b>{p.site}</b><Note text={[p.free && "gratuit", p.paid && "location ou achat", p.episode ? `droit à l'épisode ${p.episode}` : p.via === "recherche" ? "ouvre sa recherche" : p.via === "liste" && "voir sur TMDB"]} /></span><ExternalLink size={16} /></button></li>
         ))}</ul> : <p>Aucune plateforme connue pour ce titre.</p>}
-        <div className="row"><button className="link" onClick={() => { onClose(); showPane("ligne"); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
+        <div className="row links"><button className="link" onClick={() => { onClose(); showPane("ligne"); go("reglages"); }}>Choisir mes plateformes</button><button className="link" onClick={() => void visit(found.all)}>Comparer sur JustWatch</button></div>
         {item.kind === "anime" && <p className="hint">La VOSTFR se choisit sur la plateforme.</p>}
       </>}
     </Dialog>
@@ -67,14 +66,23 @@ export function TorrentioDialog({ item, onClose }: { item: Item; onClose(): void
     play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio", ...(item.kind === "serie" ? { season: item.files.find((f) => f.episode === next?.n)?.season ?? item.files.find((f) => f.episode !== undefined)?.season ?? 1, episode: next?.n } : {}) } });
     onClose();
   };
-  return <Dialog title="Streaming" onClose={onClose}>
-    <p className="hint">{item.title}{next?.label ? `, ${next.label.toLowerCase()}` : ""}. Les flux sont fournis par Torrentio.</p>
-    {!streams && <button className="primary" disabled={busy} onClick={() => void search()}>{busy ? "Recherche des flux…" : "Chercher les flux"}</button>}
-    {error && <p className="hint">{error}</p>}
-    {streams && streams.length > 0 && <ul className="places">{streams.map((s, n) => <li key={`${s.url}-${n}`}><button onClick={() => start(s)}><b>{s.name || "Torrentio"}</b><small>{s.title || "Flux vidéo"}</small><ExternalLink size={15} /></button></li>)}</ul>}
-    <p className="hint">Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
+  // une rubrique par qualité, dans l'ordre reçu
+  const groups = [...Map.groupBy((streams ?? []).map((s) => ({ s, l: fluxLine(s) })), (x) => x.l.quality)];
+  return <Dialog title="Streaming" sub={about(item, next)} onClose={onClose}>
+    {busy && <Waiting label="Recherche des flux" rows={5} />}
+    {!busy && error && <p>{error}</p>}
+    {groups.map(([quality, list]) => <section key={quality}><h3>{quality}</h3><ul className="rows places">{list.map(({ s, l }, n) => (
+      <li key={`${s.url}-${n}`}><button title={[s.name, s.title].filter(Boolean).join("\n")} onClick={() => start(s)}><span><b className={l.langs ? undefined : "vague"}>{l.langs || "Langue non précisée"}</b><Note text={[l.note]} /></span><Play size={16} /></button></li>
+    ))}</ul></section>)}
+    <p className="hint">Flux fournis par Torrentio. Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
+    {!streams && !busy && <footer><button className="primary" onClick={() => void search()}>{error ? "Réessayer" : "Chercher les flux"}</button></footer>}
   </Dialog>;
 }
+/** « Ligne 9, S1 É6 » */
+const about = (item: Item, next: ReturnType<typeof useNext>) => [item.title, next?.label].filter(Boolean).join(", ");
+const Note = ({ text }: { text: (string | false | undefined)[] }) => { const t = text.filter(Boolean).join(", "); return t ? <small>{t}</small> : null; };
+/** La forme de la liste à venir, le temps de la recevoir. */
+const Waiting = ({ label, rows }: { label: string; rows: number }) => <div className="rows waiting" role="status" aria-label={label}>{Array.from({ length: rows }, (_, i) => <span key={i}><i /><i /></span>)}</div>;
 
 /** Ouvre le manga en ligne là où on s'est arrêté, ou dans la source choisie. */
 export function useScan(item: Item): [(pick?: Scan) => Promise<boolean>, boolean] {
@@ -108,10 +116,10 @@ export function ScansDialog({ item, onClose }: { item: Item; onClose(): void }) 
   // le titre, le titre d'origine, et sans sous-titre : « Frieren: Beyond Journey's End » est rangé à « Frieren »
   useEffect(() => { void search([...new Set([item.title, item.originalTitle, item.title.split(/:| - /)[0].trim()].filter((x): x is string => (x?.length ?? 0) > 3 || x === item.title))]); return () => { turn.current++; }; }, []);
   return <Dialog title="Lire en ligne" onClose={onClose}>
-    <form className="row" onSubmit={(e) => { e.preventDefault(); if (q.trim()) void search([q.trim()]); }}><input type="search" aria-label="Titre à chercher" value={q} onChange={(e) => setQ(e.target.value)} /><button disabled={busy || !q.trim()}>Chercher</button></form>
-    {busy && <p className="hint" role="status">Recherche dans les sources françaises. La première fois, ça peut prendre une vingtaine de secondes.</p>}
+    <form className="row ask" onSubmit={(e) => { e.preventDefault(); if (q.trim()) void search([q.trim()]); }}><input type="search" aria-label="Titre à chercher" value={q} onChange={(e) => setQ(e.target.value)} /><button disabled={busy || !q.trim()}>Chercher</button></form>
+    {busy && <><p className="hint">La première recherche peut prendre une vingtaine de secondes.</p><Waiting label="Recherche dans les sources françaises" rows={3} /></>}
     {found && !found.length && <p>Aucune source n'a ce titre. Essaie un titre plus court, ou en anglais.</p>}
-    {found && found.length > 0 && <ul className="places">{found.map((f) => <li key={f.manga}><button disabled={opening} onClick={async () => { if (await open({ source: f.source, manga: f.manga, title: f.title })) onClose(); }}><b>{f.title}</b><small>{f.source}, {f.count > 1 ? `${f.count} chapitres ou tomes` : "1 chapitre"}</small><BookOpen size={15} /></button></li>)}</ul>}
+    {found && found.length > 0 && <ul className="rows places">{found.map((f) => <li key={f.manga}><button disabled={opening} onClick={async () => { if (await open({ source: f.source, manga: f.manga, title: f.title })) onClose(); }}><span><b>{f.title}</b><small>{f.source}, {f.count > 1 ? `${f.count} chapitres ou tomes` : "1 chapitre"}</small></span><BookOpen size={16} /></button></li>)}</ul>}
     <p className="hint">Les pages viennent de sites tiers, par Suwayomi. Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
   </Dialog>;
 }
@@ -130,7 +138,7 @@ export function Back() {
   }, [away]);
   if (!away || !on || !byId.has(away.item)) return null;
   const yes = () => { void run(away.rank ? api.seen(away.item, away.rank) : api.update(away.item, { status: "termine" })); setAway(null); };
-  return <div className="back" role="alertdialog" aria-label="Retour du navigateur"><span><b>{away.title}</b>{away.label ? `${away.label} vu ?` : "Vu ?"}</span><button className="primary" onClick={yes}><Check size={15} /> Vu</button><button onClick={() => setAway(null)}><X size={15} /> Pas encore</button></div>;
+  return <div className="back" role="alertdialog" aria-label="Retour du navigateur"><span><b>{away.title}</b><small>{away.label ? `${away.label} vu ?` : "Vu ?"}</small></span><button onClick={() => setAway(null)}>Pas encore</button><button className="primary" onClick={yes}><Check size={16} /> Vu</button></div>;
 }
 
 export function Platforms() {

@@ -86,10 +86,10 @@ export function AddDialog() {
   };
   const noKey = (kind === "film" || kind === "serie") && !settings.tmdbKey;
   return (
-    <Dialog title="Ajouter" onClose={() => add(null)}>
-      <div className="chips">{KINDS.map((k) => <button key={k.id} aria-pressed={k.id === kind} onClick={() => { add(k.id); if (k.id !== "livre") setZlibMode(false); }}>{k.plural}</button>)}</div>
-      {kind === "livre" && <div className="chips book-sources" role="group" aria-label="Source de recherche"><button aria-pressed={!zlibMode} onClick={() => setZlibMode(false)}>Catalogues</button><button aria-pressed={zlibMode} onClick={() => setZlibMode(true)}>Z-Library</button></div>}
-      <div className="bigsearch"><Search size={18} /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Titre du ${kindInfo(kind).one}`.replace("du série", "de la série").replace("du anime", "de l'anime")} aria-label="Titre à chercher" /></div>
+    <Dialog wide title="Ajouter" onClose={() => add(null)}>
+      <div className="seg" role="group" aria-label="Type">{KINDS.map((k) => <button key={k.id} aria-pressed={k.id === kind} onClick={() => { add(k.id); if (k.id !== "livre") setZlibMode(false); }}>{k.plural}</button>)}</div>
+      {kind === "livre" && <div className="seg book-sources" role="group" aria-label="Source de recherche"><button aria-pressed={!zlibMode} onClick={() => setZlibMode(false)}>Catalogues</button><button aria-pressed={zlibMode} onClick={() => setZlibMode(true)}>Z-Library</button></div>}
+      <div className="bigsearch"><Search size={18} /><input type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Titre du ${kindInfo(kind).one}`.replace("du série", "de la série").replace("du anime", "de l'anime")} aria-label="Titre à chercher" /></div>
       {noKey && !q && <p className="hint">Sans clé TMDB, les résultats sont en anglais. <button className="link" onClick={() => { add(null); showPane("catalogues"); go("reglages"); }}>Ajouter une clé gratuite</button></p>}
       {zlibMode ? <>
         <p className="hint">Installe <code>zlib-cli</code> avec Homebrew, puis lance <code>zlib login</code> dans Terminal. <button className="link" onClick={() => void run(api.openUrl("https://github.com/heartleo/zlib#quick-start"))}>Configuration de zlib</button></p>
@@ -100,7 +100,7 @@ export function AddDialog() {
           {zlibState.done && !zlibState.busy && !zlibState.error && !zlibState.list.length && <p className="none">Aucun EPUB trouvé pour « {zlibState.done} ».</p>}
           <ul>{zlibState.list.map((book) => <li key={book.id}>
             <span className="thumb"><span className="book-result-cover"><BookOpen size={19} /></span></span>
-            <span className="what"><b>{book.title}</b><small>{[book.creator, book.year, zlibLanguageName(book.language)].filter(Boolean).join(" · ")}</small></span>
+            <span className="what"><b>{book.title}</b><small>{[book.creator, book.year, zlibLanguageName(book.language)].filter(Boolean).join(", ")}</small></span>
             <button disabled={Boolean(busy)} onClick={async () => { setBusy(book.id); const result = await run(api.zlibDownload(book.id)); setBusy(""); if (result) { add(null); open(result.item.id); play({ item: result.item.id, file: result.file.id }); } }}><Download size={14} /> {busy === book.id ? "Téléchargement…" : "Télécharger et lire"}</button>
           </li>)}</ul>
         </div>

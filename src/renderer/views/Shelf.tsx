@@ -1,12 +1,12 @@
 import { useDeferredValue, useMemo, useState } from "react";
-import { GalleryHorizontalEnd, Grid3x3, Plus } from "lucide-react";
+import { ArrowUpDown, GalleryHorizontalEnd, LayoutGrid, Plus, Tag, X } from "lucide-react";
 import type { Item, Kind, Status } from "../../shared/types.ts";
 import { STATUSES, kindInfo, nextFile, norm, statusLabel } from "../../shared/kinds.ts";
 import { CoverFlow, type CoverFlowItem } from "../vendor/cover-flow";
 import { coverUrl } from "../api.ts";
 import { useGlide } from "../look.ts";
 import { useStore } from "../store.tsx";
-import { Card, Head, hue } from "../ui.tsx";
+import { Card, Choose, Head, Tools, hue, named } from "../ui.tsx";
 
 type Sort = "recent" | "titre" | "note" | "annee" | "fini";
 const SORTS: Record<Sort, [string, (a: Item, b: Item) => number]> = {
@@ -51,21 +51,21 @@ export function Shelf({ kind }: { kind: Kind }) {
   const count = (s: typeof status) => mine.filter((i) => s === "tout" || (s === "favoris" ? i.favorite : s === "platine" ? i.trophies?.platinum : s === "fichiers" ? i.files.length : i.status === s)).length;
   return (
     <div className="shelf">
-      <div className="tools">
+      <Tools>
         <span className="seg">
           <button aria-pressed={flow} aria-label="Cover Flow" title="Cover Flow" onClick={() => { setFlow(true); localStorage.setItem("vue", "flow"); }}><GalleryHorizontalEnd size={16} /></button>
-          <button aria-pressed={!flow} aria-label="Grille" title="Grille" onClick={() => { setFlow(false); localStorage.setItem("vue", "grille"); }}><Grid3x3 size={16} /></button>
+          <button aria-pressed={!flow} aria-label="Grille" title="Grille" onClick={() => { setFlow(false); localStorage.setItem("vue", "grille"); }}><LayoutGrid size={16} /></button>
         </span>
-        {tags.length > 0 && <select aria-label="Étiquette" value={tag} onChange={(e) => setTag(e.target.value)}><option value="">Étiquettes</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>}
-        <select aria-label="Trier par" value={sort} onChange={(e) => { setSort(e.target.value as Sort); localStorage.setItem("tri", e.target.value); }}>{Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
-      </div>
+        <Choose icon={<ArrowUpDown size={16} />} label="Trier par" value={sort} onChange={(v) => { setSort(v as Sort); localStorage.setItem("tri", v); }}>{Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</Choose>
+        {tags.length > 0 && <Choose icon={<Tag size={16} />} label="Étiquette" on={Boolean(tag)} value={tag} onChange={setTag}><option value="">Toutes les étiquettes</option>{tags.map((t) => <option key={t}>{t}</option>)}</Choose>}
+      </Tools>
       <Head n={n} unit={(shown.length > 1 ? info.plural : info.one).toLowerCase()} />
-      <div className="words" role="group" aria-label="Filtrer">{filters.filter(([s]) => s === "tout" || s === status || count(s)).map(([s, l]) => <button key={s} aria-pressed={status === s} onClick={() => setStatus(s)}>{l}</button>)}</div>
+      <div className="words" role="group" aria-label="Filtrer">{filters.filter(([s]) => s === "tout" || s === status || count(s)).map(([s, l]) => <button key={s} aria-pressed={status === s} onClick={() => setStatus(s)}>{l}</button>)}{tag && <button className="tagged" aria-label={`Ne plus filtrer sur ${tag}`} onClick={() => setTag("")}>{tag}<X size={12} /></button>}</div>
       {!shown.length ? <p className="none">Rien avec ces filtres.</p> : flow ? (
         <div className="flow">
           <CoverFlow key={`${kind}${status}${sort}${tag}`} items={covers} aspectRatio={info.aspect} noun={info.one} ariaLabel={info.plural} keyboard="self" onChange={setFront} onActivate={(_i, it) => open(it.id)} />
           <div className="flow-act">
-            {current && file && <button className="primary" onClick={() => play({ item: current.id, file: file.id })}>{file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {current.files.length > 1 ? file.label : ""}</button>}
+            {current && file && <button className="primary" onClick={() => play({ item: current.id, file: file.id })}>{file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {current.files.length > 1 ? named(file.label) : ""}</button>}
             {current && <button onClick={() => open(current.id)}>Voir la fiche</button>}
           </div>
         </div>

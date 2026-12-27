@@ -6,7 +6,7 @@ import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Cover, Dialog, Field, Stars, frDate, span, useDraft } from "../ui.tsx";
+import { Cover, Dialog, Field, Round, Stars, frDate, named, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
 import { OnlineDialog, ScansDialog, TorrentioDialog, useScan } from "./Online.tsx";
 import { Results, useCatalog } from "./Add.tsx";
@@ -26,8 +26,8 @@ export function Panel() {
 
 /** Les textes du bouton, l'un sur l'autre : il garde sa taille quand il passe de l'un à l'autre. */
 function Wait({ step, episode, short }: { step: number; episode: number; short: boolean }) {
-  const texts = ["Regarder en streaming", short ? `Recherche ép. ${episode}…` : `Recherche de l'épisode ${episode}…`, short ? "Encore un instant…" : "Ça prend plus de temps que prévu…"];
-  return <span className="stream-label" aria-live="polite">{texts.map((t, n) => <span key={n} className={n === step ? "on" : ""} aria-hidden={n !== step}>{n === 0 && <Play size={short ? 16 : 18} />}{t}</span>)}</span>;
+  const texts = short ? ["Streaming", "Recherche…", "Patiente…"] : ["Regarder en streaming", `Recherche de l'épisode ${episode}…`, "Ça prend plus de temps que prévu…"];
+  return <span className="stream-label" aria-live="polite">{texts.map((t, n) => <span key={n} className={n === step ? "on" : ""} aria-hidden={n !== step}>{n === 0 && !short && <Play size={16} />}{t}</span>)}</span>;
 }
 
 function Sheet({ item }: { item: Item }) {
@@ -46,62 +46,79 @@ function Sheet({ item }: { item: Item }) {
     const r = await run(api.attachFiles(item.id, folder));
     if (r) toast(r.files.length > 1 ? `${r.files.length} fichiers rattachés.` : "Fichier rattaché.");
   };
+  // une seule grande action ; les autres sont des ronds, sur une ligne
+  const has = Boolean(file && !legacyAniCache), video = item.kind === "film" || item.kind === "serie", rounds: React.ReactNode[] = [];
+  let main: React.ReactNode = null;
+  if (has) main = <button className="primary big" onClick={() => play({ item: item.id, file: file!.id })}><Play size={16} fill="currentColor" /> <span>{file!.position && !file!.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? named(file!.label) : ""}</span></button>;
+  if (item.kind === "anime") {
+    const start = async () => {
+      setStreaming(true);
+      setStreamSlow(false);
+      const timer = window.setTimeout(() => setStreamSlow(true), 8_000);
+      try {
+        const p = await run(api.streamAnime(item.id, file?.id));
+        if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming", episode: p.episode } });
+      } finally {
+        clearTimeout(timer);
+        setStreaming(false);
+        setStreamSlow(false);
+      }
+    };
+    const label = <Wait step={!streaming ? 0 : streamSlow ? 2 : 1} episode={file?.episode ?? (item.progress ?? 0) + 1} short={has} />;
+    if (has) rounds.push(<button key="flux" className="stream-start" aria-label={streaming ? undefined : "Regarder en streaming"} title="Regarder en streaming" disabled={streaming} aria-busy={streaming} onClick={() => void start()}><span><Play size={18} /></span>{label}</button>);
+    else main = <button className="primary big stream-start" disabled={streaming} aria-busy={streaming} onClick={() => void start()}>{label}</button>;
+  }
+  if (item.kind === "manga") {
+    const read = () => (item.scan ? void resume() : setModal("scans")), full = item.scan?.label ? `Reprendre en ligne, ${item.scan.label}` : "Lire en ligne";
+    if (has) rounds.push(<Round key="scan" icon={<Globe size={18} />} label={opening ? "Ouverture…" : "En ligne"} name={full} disabled={opening} aria-busy={opening} onClick={read} />);
+    else main = <button className="primary big stream-start" disabled={opening} aria-busy={opening} onClick={read}><Globe size={16} /> <span>{opening ? "Ouverture…" : full}</span></button>;
+    if (item.scan) rounds.push(<Round key="source" icon={<RefreshCw size={18} />} label="Source" name="Changer de source" disabled={opening} onClick={() => setModal("scans")} />);
+  }
+  if (!main && item.steamId) main = <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={16} /> <span>Lancer dans Steam</span></button>;
+  if (video) {
+    if (main) rounds.push(<Round key="flux" icon={<Play size={18} />} label="Streaming" onClick={() => setModal("torrentio")} />);
+    else main = <button className="primary big" onClick={() => setModal("torrentio")}><Play size={16} fill="currentColor" /> <span>Streaming</span></button>;
+  }
+  if (video || item.kind === "anime") rounds.push(
+    <Round key="ligne" icon={<Globe size={18} />} label="En ligne" name="Regarder en ligne" onClick={() => setModal("ligne")} />,
+    <Round key="ba" icon={<Clapperboard size={18} />} label="Bande-annonce" onClick={() => void run(api.openTrailer(item.id))} />,
+  );
   return (
     <>
       <header className="panel-top">
-        <button className="icon" onClick={() => open(null)} aria-label="Fermer la fiche"><X size={18} /></button>
-        <span />
+        <button className="icon" onClick={() => open(null)} aria-label="Fermer la fiche" title="Fermer la fiche"><X size={18} /></button>
+        <b aria-hidden="true">{item.title}</b>
         <button className={item.favorite ? "icon on" : "icon"} aria-pressed={Boolean(item.favorite)} aria-label="Favori" title="Favori" onClick={() => set({ favorite: !item.favorite })}><Heart size={18} fill={item.favorite ? "currentColor" : "none"} /></button>
         <Menu entries={[
           [<Pencil size={15} />, "Modifier les infos", () => setModal("infos")],
           [<RefreshCw size={15} />, "Chercher une autre fiche", () => setModal("catalogue")],
           [<Image size={15} />, "Pochette depuis le Mac", () => void run(api.coverFromDisk(item.id))],
           [<Link size={15} />, "Pochette depuis une adresse", () => setModal("url")],
+          ...(item.source?.url ? [[<ExternalLink size={15} />, "Voir la page d'origine", () => void run(api.openUrl(item.source!.url!))] as [React.ReactNode, string, () => void]] : []),
           [<Trash2 size={15} />, "Supprimer la fiche", () => setModal("supprimer")],
         ]} />
       </header>
-      <div className="panel-body">
+      <div className="panel-body" onScroll={(e) => e.currentTarget.classList.toggle("bas", e.currentTarget.scrollTop > 90)}>
         <div className="hero">
           <span className="hero-art"><Cover item={item} /></span>
           <div>
             <h1>{item.title}</h1>
             {item.originalTitle && item.originalTitle !== item.title && <p className="orig">{item.originalTitle}</p>}
             <p>{[item.creator, item.year].filter(Boolean).join(", ")}</p>
-            <Stars value={item.rating} onChange={(rating) => set({ rating })} size={28} />
-            <div className="acts">
-            {file && !legacyAniCache && <button className="primary big" onClick={() => play({ item: item.id, file: file.id })}><Play size={18} fill="currentColor" /> {file.position && !file.position.done ? "Reprendre" : "Ouvrir"} {item.files.length > 1 ? file.label : ""}</button>}
-            {item.kind === "anime" && <>
-              <button className={file ? "stream-start" : "primary big stream-start"} disabled={streaming} aria-busy={streaming} onClick={async () => {
-                setStreaming(true);
-                setStreamSlow(false);
-                const timer = window.setTimeout(() => setStreamSlow(true), 8_000);
-                try {
-                  const p = await run(api.streamAnime(item.id, file?.id));
-                  if (p) play({ item: p.item, file: p.file ?? "stream", remoteUrl: p.url, remoteSubtitle: p.subtitle, remoteReferer: p.referer, remoteOrigin: p.origin, remoteHls: p.hls, remoteFile: file ?? { id: "stream", path: "stream.mp4", label: p.episode ? `Épisode ${p.episode}` : "Streaming", episode: p.episode } });
-                } finally {
-                  clearTimeout(timer);
-                  setStreaming(false);
-                  setStreamSlow(false);
-                }
-              }}><Wait step={!streaming ? 0 : streamSlow ? 2 : 1} episode={file?.episode ?? (item.progress ?? 0) + 1} short={Boolean(file)} /></button>
-            </>}
-            {item.kind === "manga" && <button className={file ? "stream-start" : "primary big stream-start"} disabled={opening} aria-busy={opening} onClick={() => (item.scan ? void resume() : setModal("scans"))}><Globe size={18} /> {opening ? "Ouverture…" : item.scan?.label ? `Reprendre en ligne, ${item.scan.label}` : "Lire en ligne"}</button>}
-            {item.scan && <button disabled={opening} onClick={() => setModal("scans")}><RefreshCw size={16} /> Changer de source</button>}
-            {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
-            {(item.kind === "film" || item.kind === "serie") && <button className={file ? "" : "primary big"} onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}
-            {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
-            {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => void run(api.openTrailer(item.id))}><Clapperboard size={16} /> Bande-annonce</button>}
-            </div>
+            <Stars value={item.rating} onChange={(rating) => set({ rating })} size={24} />
           </div>
+          {(main || rounds.length > 0) && <div className="acts">
+            {main}
+            {rounds.length > 0 && <div className="rounds">{rounds}</div>}
+          </div>}
         </div>
 
-        <div className="seg text statut" role="group" aria-label="Statut">{STATUSES.map((s: Status) => <button key={s} aria-pressed={item.status === s} onClick={() => set({ status: s })}>{statusLabel(item.kind, s)}</button>)}</div>
+        <div className="seg statut" role="group" aria-label="Statut">{STATUSES.map((s: Status) => <button key={s} aria-pressed={item.status === s} onClick={() => set({ status: s })}>{statusLabel(item.kind, s)}</button>)}</div>
 
         <Episodes item={item} />
         <Tracking item={item} />
         {item.trophies && <section className="won">
-          <h2>Trophées {item.trophies.platinum && <span className="platine"><Trophy size={13} /> Platine</span>}</h2>
-          <p>{item.trophies.earned} sur {item.trophies.total}</p>
+          <div className="split"><h2>Trophées {item.trophies.platinum && <span className="platine"><Trophy size={12} /> Platine</span>}</h2><small>{item.trophies.earned} sur {item.trophies.total}</small></div>
           <span className="bar"><i style={{ width: `${item.trophies.total ? (item.trophies.earned / item.trophies.total) * 100 : 0}%` }} /></span>
         </section>}
         <div className={avisFirst ? "textes avis" : "textes"}>
@@ -110,17 +127,14 @@ function Sheet({ item }: { item: Item }) {
         </div>
 
         {(item.kind !== "jeu" || item.files.length > 0) && <section>
-          <h2>Fichiers</h2>
+          <div className="split"><h2>Fichiers</h2><span className="row">
+            <button className="icon" aria-label="Ajouter un fichier" title="Ajouter un fichier" onClick={() => attach(false)}><FilePlus2 size={16} /></button>
+            <button className="icon" aria-label="Ajouter un dossier" title="Ajouter un dossier" onClick={() => attach(true)}><FolderPlus size={16} /></button>
+          </span></div>
           <Files item={item} />
-          <div className="row">
-            <button className="small" onClick={() => attach(false)}><FilePlus2 size={15} /> Ajouter un fichier</button>
-            <button className="small" onClick={() => attach(true)}><FolderPlus size={15} /> Ajouter un dossier</button>
-          </div>
         </section>}
 
         <Facts item={item} set={set} />
-        {item.genres.length > 0 && <p className="genres">{item.genres.join(", ")}</p>}
-        {item.source?.url && <button className="link" onClick={() => void run(api.openUrl(item.source!.url!))}>Voir la page d'origine <ExternalLink size={13} /></button>}
       </div>
       {modal === "ligne" && <OnlineDialog item={item} onClose={() => setModal("")} />}
       {modal === "torrentio" && <TorrentioDialog item={item} onClose={() => setModal("")} />}
@@ -157,16 +171,18 @@ function Facts({ item, set }: { item: Item; set(p: Partial<Item>): void }) {
     ["Plateforme", item.kind === "jeu" && item.platform],
     ["Nombre de fois", Boolean(item.times && item.times > 1) && String(item.times)],
     ["Étiquettes", item.tags.join(", ")],
+    ["Genres", item.genres.join(", ")],
   ];
   const some = rows.filter(([, v]) => v);
   if (!edit) return (
     <section className="details">
+      <div className="split"><h2>Détails</h2><button className="link" aria-label="Modifier les détails" onClick={() => setEdit(true)}>Modifier</button></div>
       {some.length > 0 && <dl>{some.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-      <button className="link" onClick={() => setEdit(true)}>{some.length ? "Modifier" : "Ajouter une date, une étiquette…"}</button>
     </section>
   );
   return (
     <section className="details">
+      <div className="split"><h2>Détails</h2><button className="link" onClick={() => setEdit(false)}>Terminé</button></div>
       <dl>
         <div><dt>Commencé le</dt><dd><Field label="Commencé le" type="date" value={item.startedAt ?? ""} onSave={(v) => set({ startedAt: v || undefined })} /></dd></div>
         <div><dt>Fini le</dt><dd><Field label="Fini le" type="date" value={item.finishedAt ?? ""} onSave={(v) => set({ finishedAt: v || undefined })} /></dd></div>
@@ -176,7 +192,6 @@ function Facts({ item, set }: { item: Item; set(p: Partial<Item>): void }) {
         <div><dt>Nombre de fois</dt><dd><Field label="Nombre de fois" type="number" placeholder="1" value={String(item.times ?? "")} onSave={(v) => set({ times: num(v) })} /></dd></div>
         <div><dt>Étiquettes</dt><dd><Field grow label="Étiquettes" value={item.tags.join(", ")} placeholder="coup de cœur, à revoir…" onSave={(v) => set({ tags: [...new Set(v.split(",").map((t) => t.trim()).filter(Boolean))] })} /></dd></div>
       </dl>
-      <button className="link" onClick={() => setEdit(false)}>Terminé</button>
     </section>
   );
 }
@@ -240,7 +255,7 @@ function where(f: MediaFile): string {
 function Files({ item }: { item: Item }) {
   const { play, run } = useStore();
   const [all, setAll] = useState(false);
-  if (!item.files.length) return <p className="hint">Ajoute une vidéo, un livre ou un manga pour l'ouvrir ici.</p>;
+  if (!item.files.length) return <p className="hint">Dépose un fichier ici pour l'ouvrir depuis la fiche.</p>;
   // une longue série de tomes : seulement ceux autour du prochain
   const long = item.files.length > 12, i = long ? Math.max(0, item.files.indexOf(nextFile(item)!) - 2) : 0, start = Math.min(i, item.files.length - 8);
   const shown = long && !all ? item.files.slice(start, start + 8) : item.files;
@@ -260,7 +275,7 @@ function Files({ item }: { item: Item }) {
         </li>
       ))}</ul>
     </div>
-  ))}{long && <p><button className="link" onClick={() => setAll(!all)}>{all ? "Réduire la liste" : `Voir les ${item.files.length} fichiers`}</button></p>}</>;
+  ))}{long && <button className="link more" onClick={() => setAll(!all)}>{all ? "Réduire la liste" : `Voir les ${item.files.length} fichiers`}</button>}</>;
 }
 
 function Infos({ item, onClose }: { item: Item; onClose(): void }) {
@@ -276,7 +291,7 @@ function Infos({ item, onClose }: { item: Item; onClose(): void }) {
     if (ok) onClose();
   };
   return (
-    <Dialog title="Modifier les infos" onClose={onClose}>
+    <Dialog wide title="Modifier les infos" onClose={onClose}>
       <form onSubmit={save}>
         <div className="fields">
           {inp("title", "Titre")}{inp("originalTitle", "Titre original")}{inp("creator", kindInfo(f.kind).creator)}{inp("year", "Année")}{inp("genres", "Genres")}
@@ -295,8 +310,7 @@ function Rematch({ item, onClose }: { item: Item; onClose(): void }) {
   const [busy, setBusy] = useState(false);
   const state = useCatalog(item.kind, q);
   return (
-    <Dialog title="Chercher une autre fiche" onClose={onClose}>
-      <p className="hint">Le titre, la pochette et le résumé seront remplacés. Ta note, ton avis et tes fichiers restent.</p>
+    <Dialog wide title="Chercher une autre fiche" sub="Ta note, ton avis et tes fichiers restent." onClose={onClose}>
       <div className="bigsearch"><input autoFocus aria-label="Titre à chercher" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       <Results kind={item.kind} state={state} action={(r) => <button disabled={busy} onClick={async () => { setBusy(true); const ok = await run(api.applyCatalog(item.id, r)); setBusy(false); if (ok) onClose(); }}>Utiliser</button>} />
     </Dialog>

@@ -34,6 +34,7 @@ function Top() {
   const { view, query, setQuery, add } = useStore();
   return (
     <div className="top">
+      <div className="tools" id="outils" />
       <label className="search"><Search size={14} /><input id="recherche" type="search" placeholder="Rechercher" aria-label="Rechercher dans ma bibliothèque" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} /></label>
       <button className="round" aria-label="Ajouter une œuvre" title="Ajouter une œuvre" onClick={() => add(KINDS.find((k) => k.id === view)?.id ?? "film")}><Plus size={18} /></button>
     </div>

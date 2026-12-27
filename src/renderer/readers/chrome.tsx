@@ -18,8 +18,6 @@ export function useTint() {
 export const GROUND: Record<string, [string, string]> = { noir: ["#0b0b0d", "#ececef"], gris: ["#37383c", "#f2f2f4"], clair: ["#f1efea", "#1d1d1f"] };
 export const stored = <T,>(key: string, init: T): T => { try { return JSON.parse(localStorage.getItem(key)!) ?? init; } catch { return init; } };
 const tintNow = () => { const t = stored<Tint>("lecture-teinte", "auto"); return t === "auto" ? (document.documentElement.dataset.cfTheme === "light" ? "clair" : "sombre") : t; };
-/** Le papier de la page, connu avant que le lecteur soit chargé. */
-export function paperOf(manga: boolean) { const t = tintNow(); return manga ? "#f3f0ea" : t === "sombre" ? "#1e1e21" : PAPER[t][0]; }
 /** Le fond autour des pages, connu avant que le lecteur soit chargé. */
 export function groundOf(manga: boolean) {
   if (manga) return GROUND[stored("bd-fond", "noir")]?.[0];
