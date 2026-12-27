@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Globe, Heart, Image, Link, LoaderCircle, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
+import { Check, Circle, Clapperboard, ExternalLink, FilePlus2, FolderOpen, FolderPlus, Globe, Heart, Image, Link, MoreHorizontal, Pencil, Play, RefreshCw, Rocket, Trash2, Trophy, X } from "lucide-react";
 import type { Item, Kind, MediaFile, Status } from "../../shared/types.ts";
 import { KINDS, STATUSES, bookProgress, kindInfo, nextFile, readerFor, statusLabel, totalTime } from "../../shared/kinds.ts";
 import { api } from "../api.ts";
@@ -22,6 +22,12 @@ export function Panel() {
   }, [Boolean(item)]);
   if (!item) return null;
   return <aside className="panel" data-item={item.id} key={item.id} aria-label={`Fiche de ${item.title}`}><Sheet item={item} /></aside>;
+}
+
+/** Les textes du bouton, l'un sur l'autre : il garde sa taille quand il passe de l'un à l'autre. */
+function Wait({ step, episode, short }: { step: number; episode: number; short: boolean }) {
+  const texts = ["Regarder en streaming", short ? `Recherche ép. ${episode}…` : `Recherche de l'épisode ${episode}…`, short ? "Encore un instant…" : "Ça prend plus de temps que prévu…"];
+  return <span className="stream-label" aria-live="polite">{texts.map((t, n) => <span key={n} className={n === step ? "on" : ""} aria-hidden={n !== step}>{n === 0 && <Play size={short ? 16 : 18} />}{t}</span>)}</span>;
 }
 
 function Sheet({ item }: { item: Item }) {
@@ -77,13 +83,9 @@ function Sheet({ item }: { item: Item }) {
                   setStreaming(false);
                   setStreamSlow(false);
                 }
-              }}>{streaming ? <LoaderCircle className="stream-spin" size={18} /> : <Play size={18} />} {streaming ? "Connexion au flux…" : "Regarder en streaming"}</button>
-              {streaming && <div className="stream-wait" role="status" aria-live="polite">
-                <div className="stream-wait-head"><span><b>{streamSlow ? "La source prend son temps" : "Recherche de la source vidéo"}</b><small>{streamSlow ? "Toujours en attente de la réponse du serveur…" : "Préparation du lecteur, ça peut prendre quelques secondes"}</small></span></div>
-                <div className="stream-track" aria-hidden="true"><i /></div>
-              </div>}
+              }}><Wait step={!streaming ? 0 : streamSlow ? 2 : 1} episode={file?.episode ?? (item.progress ?? 0) + 1} short={Boolean(file)} /></button>
             </>}
-            {item.kind === "manga" && <button className={file ? "" : "primary big"} disabled={opening} aria-busy={opening} onClick={() => (item.scan ? void resume() : setModal("scans"))}>{opening ? <LoaderCircle className="stream-spin" size={18} /> : <Globe size={18} />} {opening ? "Ouverture…" : item.scan?.label ? `Reprendre en ligne, ${item.scan.label}` : "Lire en ligne"}</button>}
+            {item.kind === "manga" && <button className={file ? "stream-start" : "primary big stream-start"} disabled={opening} aria-busy={opening} onClick={() => (item.scan ? void resume() : setModal("scans"))}><Globe size={18} /> {opening ? "Ouverture…" : item.scan?.label ? `Reprendre en ligne, ${item.scan.label}` : "Lire en ligne"}</button>}
             {item.scan && <button disabled={opening} onClick={() => setModal("scans")}><RefreshCw size={16} /> Changer de source</button>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
             {(item.kind === "film" || item.kind === "serie") && <button className={file ? "" : "primary big"} onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}

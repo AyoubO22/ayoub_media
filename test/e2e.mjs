@@ -845,6 +845,9 @@ try {
     await page.getByRole("button", { name: "Regarder en ligne" }).click();
     await until("plateformes", async () => (await page.locator(".places b").allInnerTexts()).join() === "Crunchyroll,Netflix");
     await page.locator(".places", { hasText: "droit à l'épisode 8" }).waitFor(); await page.waitForTimeout(300); await shot("16-en-ligne");
+    // le lecteur PDF, préchargé, apporte ses styles : ils ne doivent pas repeindre nos fenêtres
+    await until("styles du lecteur PDF", () => page.evaluate(() => [...document.styleSheets].some((c) => { try { return [...c.cssRules].some((r) => r.selectorText === ".pdfViewer" || r.cssText.startsWith(".pdfViewer")); } catch { return false; } })));
+    assert.deepEqual(await page.locator("dialog[open]").evaluate((d) => { const p = document.createElement("i"); p.style.background = "var(--bg)"; d.append(p); const want = getComputedStyle(p).backgroundColor; p.remove(); const c = getComputedStyle(d); return [c.backgroundColor === want, c.borderTopWidth, c.borderRadius]; }), [true, "0px", "26px"]);
     // un nom très long reste dans la fenêtre
     const wide = await page.locator(".places").evaluate((u) => { const [b, m] = [u.querySelector("b"), u.querySelector("small")], keep = [b.textContent, m.textContent], d = u.closest("dialog"); b.textContent = "Un nom de plateforme vraiment très long ".repeat(3); m.textContent = "Un.titre.sans.espaces.".repeat(12); const r = u.querySelector("button").getBoundingClientRect(), over = d.scrollWidth - d.clientWidth, out = r.right - d.getBoundingClientRect().right; [b.textContent, m.textContent] = keep; return [over, out < 0]; });
     assert.deepEqual(wide, [0, true]);
