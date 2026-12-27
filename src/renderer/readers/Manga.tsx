@@ -48,7 +48,7 @@ export function MangaReader(props: ReaderProps) {
 
 function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSource }) {
   const { run, play } = useStore();
-  const count = src.count;
+  const count = src.count, after = file.id.startsWith("web~") ? "Chapitre suivant" : "Tome suivant";
   const [mode, setMode] = useStored<Mode>("bd-lecture", "bande");
   // les mangas se lisent de droite à gauche
   const [rtl, setRtl] = useStored(`bd-sens-${item.id}`, item.kind === "manga");
@@ -224,12 +224,12 @@ function Book({ item, file, onClose, onNext, src }: ReaderProps & { src: PageSou
           <Choice label="Fond" value={ground} onChange={setGround} options={[["noir", "Noir"], ["gris", "Gris"], ["clair", "Clair"]]} />
           <Slide label="Papier chaud" min={0} max={60} value={warm} show={String(warm)} onChange={setWarm} />
         </Pop>
-        {onNext && <button className="icon" aria-label="Tome suivant" title="Tome suivant" onClick={onNext}><SkipForward size={17} /></button>}
+        {onNext && <button className="icon" aria-label={after} title={after} onClick={onNext}><SkipForward size={17} /></button>}
       </Bar>
 
       <div ref={stage} className={scroll ? "pages bande" : "mg-stage"} onLoadCapture={(e) => { const r = (e.target as Element).closest(".mg-band, .mg-side")?.getBoundingClientRect(); if (r && r.bottom > 80 && r.top < innerHeight / 2) bookReady(); }} data-page={page + 1} onPointerDown={down} onPointerMove={onMove} onPointerUp={up} onPointerCancel={up}
         onDoubleClick={(e) => { if (!scroll && !(e.target as HTMLElement).closest("button")) { if (zoomed) setZoom(1, 0, 0, true); else { const x = e.clientX / size.w; if (x > 0.3 && x < 0.7) zoomAt(2.2, e.clientX, e.clientY, true); } } }}>
-        {scroll ? <>{Array.from({ length: count }, (_, i) => <Band key={i} src={src} i={i} ratio={ratio} />)}<div className="mg-foot"><button className="primary" onClick={over}>{onNext ? "Tome suivant" : "Terminer"}</button></div></>
+        {scroll ? <>{Array.from({ length: count }, (_, i) => <Band key={i} src={src} i={i} ratio={ratio} />)}<div className="mg-foot"><button className="primary" onClick={over}>{onNext ? after : "Terminer"}</button></div></>
           : <div ref={lens} className={zoomed ? "mg-lens zoomed" : "mg-lens"}><div key={at} className="mg-book" style={{ width: pw * 2, height: ph, translate: `${shift}px 0` }}>{side("first")}{side("second")}</div></div>}
       </div>
       <Rail item={item} marks={tomes} current={item.files.indexOf(file)} open={toc} setOpen={setToc} onGo={(i) => { if (item.files[i] !== file) play({ item: item.id, file: item.files[i].id }); }} />

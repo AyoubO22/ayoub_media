@@ -21,6 +21,16 @@ const sonyServer = http.createServer((q, r) => {
   const u = new URL(q.url, "http://x"), json = (d) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(d)); };
   const played = (titleId, name, playDuration, lastPlayedDateTime) => ({ titleId, name, playDuration, lastPlayedDateTime, category: "ps5_native_game" });
   if (u.pathname === "/stream/movie/tt0000001.json") return void readFile(path.join(tmp, "torrentio.json"), "utf8").then((d) => json(JSON.parse(d)));
+  // un faux Suwayomi : une source qui a le manga, une autre en panne
+  if (u.pathname === "/api/v1/settings/about") return json({ name: "Suwayomi-Server" });
+  if (u.pathname === "/api/graphql") { let b = ""; q.on("data", (d) => { b += d; }); return void q.on("end", () => {
+    const { query, variables: v } = JSON.parse(b);
+    if (query.includes("fetchChapterPages")) return json({ data: { fetchChapterPages: { pages: [0, 1, 2].map((i) => `/scan/${v.c}/${i}`) } } });
+    if (query.includes("fetchMangaAndChapters")) return json({ data: { fetchMangaAndChapters: { chapters: [3, 2, 1].map((n) => ({ id: 70 + n, name: `Chapitre ${n}`, url: `/essai/${n}`, chapterNumber: n, sourceOrder: n })) } } });
+    if (query.includes("fetchSourceManga")) return json(v.s === "2" ? { errors: [{ message: "Cloudflare" }] } : { data: { fetchSourceManga: { mangas: [{ id: 5, title: "Autre chose" }, { id: 7, title: "Essai Scan" }] } } });
+    json({ data: { sources: { nodes: [{ id: "1", name: "Source A", lang: "fr" }, { id: "2", name: "Source B", lang: "fr" }, { id: "3", name: "Anglaise", lang: "en" }] } } });
+  }); }
+  if (u.pathname.startsWith("/scan/")) { r.writeHead(200, { "content-type": "image/jpeg" }); return void readFile(path.join(disk, "Mangas/Kaze/Chapitre 1/1.jpg")).then((d) => r.end(d)); }
   if (u.pathname === "/flux.mp4") return void readFile(path.join(disk, "Films/La Traversée (2019).mp4")).then((d) => { r.writeHead(200, { "content-type": "video/mp4", "content-length": d.length }); r.end(d); });
   if (u.pathname === "/en.vtt") { r.writeHead(200, { "content-type": "text/vtt" }); return r.end("WEBVTT\n\n00:00:00.000 --> 00:09:00.000\nEnglish line\n"); }
   if (u.pathname === "/oauth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end('<h1>Faux Sony</h1><a href="/ok">Continuer</a>'); }
@@ -41,7 +51,7 @@ await mkdir(bin);
 await writeFile(path.join(bin, "ani-cli"), `#!/bin/sh\nprintf 'All links:\\n1080 >${flux}/flux.mp4\\nSelected link:\\n${flux}/flux.mp4\\nAudio:\\n\\nSubtitles:\\n${flux}/en.vtt\\n'\n`, { mode: 0o755 });
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_SCANS: flux, AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix|torrent)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -292,6 +302,29 @@ try {
     await page.locator(".toc").getByRole("button", { name: "Tome 1" }).click(); await page.locator(".rb-title", { hasText: "Tome 1" }).waitFor();
     await closeReader();
     assert.equal((await item("Sora")).progress, 1);
+  });
+  await step("manga en ligne : source, lecture, chapitre suivant, reprise", async () => {
+    const made = await page.evaluate(() => window.bridge.call("create", [{ kind: "manga", title: "Essai Scan : suite" }]).then((r) => r.ok));
+    try {
+      const mine = async () => (await item("Essai Scan : suite"));
+      await openSheet("Mangas", "Essai Scan"); await page.getByRole("button", { name: "Lire en ligne" }).click();
+      await page.getByText("Source A, 3 chapitres ou tomes").waitFor(); assert.equal(await page.locator("dialog .places li").count(), 1); assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("dialog")).borderRadius), "26px"); await shot("06-scans-sources");
+      await page.getByText("Source A, 3 chapitres ou tomes").click();
+      await page.locator(".rb-title", { hasText: "Chapitre 1" }).waitFor(); await pill("1 / 3");
+      await until("image", () => page.evaluate(() => document.querySelector(".manga img")?.naturalWidth > 100));
+      await tune("Une page"); await page.keyboard.press("End"); await pill("3 / 3"); await page.keyboard.press("ArrowLeft");
+      await page.locator(".rb-title", { hasText: "Chapitre 2" }).waitFor(); await pill("1 / 3"); await page.keyboard.press("ArrowLeft"); await pill("2 / 3"); await shot("06-scans-lecture");
+      await closeReader();
+      await until("place", async () => { const s = (await mine()).scan; return s.label === "Chapitre 2" && s.position?.value === 2; });
+      assert.equal((await mine()).status, "encours"); assert.equal((await mine()).files.length, 0);
+      await page.getByRole("button", { name: "Reprendre en ligne, Chapitre 2" }).click();
+      await page.locator(".rb-title", { hasText: "Chapitre 2" }).waitFor(); await pill("2 / 3");
+      await page.keyboard.press("End"); await pill("3 / 3"); await closeReader();
+      // chapitre fini : on reprend au suivant
+      await until("fini", async () => (await mine()).scan.position?.done);
+      await page.getByRole("button", { name: /^Reprendre en ligne/ }).click(); await page.locator(".rb-title", { hasText: "Chapitre 3" }).waitFor(); await pill("1 / 3");
+      await tune("Défilement"); await closeReader();
+    } finally { await page.evaluate((id) => window.bridge.call("remove", [id]), made.id); }
   });
   await step("manga en pdf : défilement, aperçu, vignettes, planche double, trackpad, zoom, pochette", async () => {
     await openSheet("Mangas", "Mizu");

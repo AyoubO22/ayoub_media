@@ -18,7 +18,7 @@ interface Store {
   enrich: { done: number; total: number; title: string } | null;
   view: View; go(v: View): void; query: string; setQuery(q: string): void;
   openId: string | null; open(id: string | null): void;
-  playing: { item: string; file: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number] } | null; play(p: { item: string; file?: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number] } | null): void;
+  playing: { item: string; file: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number]; /** les chapitres en ligne, à la place des fichiers de la fiche */ chapters?: Item["files"] } | null; play(p: { item: string; file?: string; remoteUrl?: string; remoteSubtitle?: string; remoteReferer?: string; remoteOrigin?: string; remoteHls?: boolean; remoteFile?: Item["files"][number]; chapters?: Item["files"] } | null): void;
   listening: { item: string; file: string; at?: number } | null; listen(p: { item: string; file: string; at?: number } | null): void;
   /** analyse vocale en cours */
   voice: { item: string; state: SyncState } | null;
@@ -87,9 +87,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (file && BOOKS.has(readerFor(file.path))) closeBook(old.item, hide); else morph("lecteur", hide);
       return;
     }
-    const check = p.remoteUrl ? Promise.resolve(true) : api.checkFile(p.item, p.file);
+    // d'un chapitre en ligne à l'autre, la liste reste la même
+    if (p.file?.startsWith("web~") && !p.chapters) p = { ...p, chapters: playingRef.current?.chapters };
+    const check = p.remoteUrl || p.chapters ? Promise.resolve(true) : api.checkFile(p.item, p.file);
     void run(check).then((ok) => { if (!ok) return;
-      const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file) ?? p.remoteFile;
+      const f = itemsRef.current.get(p.item)?.files.find((x) => x.id === p.file) ?? p.chapters?.find((x) => x.id === p.file) ?? p.remoteFile;
       const type = f && readerFor(f.path);
       if (type === "audio") { listen(p); return; }
       if (type === "video") listen(null); // pas deux sons à la fois

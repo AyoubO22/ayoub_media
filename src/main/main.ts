@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings, ZlibBook } from "../shared/types.ts";
+import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings, ZlibBook, Scan } from "../shared/types.ts";
 import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
@@ -17,6 +17,7 @@ import { stopAniCli, streamWithAniCli } from "./anime.ts";
 import { findSubtitle, findSubtitleByTitle } from "./opensubtitles.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
+import { scanChapter, scanChapters, scanPage, scanPages, searchScans, stopScans } from "./scans.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
 import { Updater } from "./update.ts";
@@ -440,7 +441,24 @@ const api = {
     return lib.get(id);
   },
   async detachFile(id: string, fileId: string) { await sync.forget(id, [fileId]); return lib.update(id, { files: lib.get(id).files.filter((f) => f.id !== fileId) }); },
-  savePosition: (id: string, fileId: string, pos: Omit<FilePosition, "at">) => lib.savePosition(id, fileId, pos, reach(id, fileId)),
+  savePosition(id: string, fileId: string, pos: Omit<FilePosition, "at">) {
+    if (!fileId.startsWith("web~")) return lib.savePosition(id, fileId, pos, reach(id, fileId));
+    const item = lib.get(id), c = scanChapter(fileId);
+    if (!item.scan || !c) throw new Error("Ce chapitre n'est plus ouvert.");
+    return lib.update(id, { scan: { ...item.scan, chapter: c.path, label: c.label, position: { ...pos, at: new Date().toISOString() } }, ...(item.status === "envie" || item.status === "pause" ? { status: "encours" as const } : {}) });
+  },
+  searchScans: (titles: string[]) => searchScans(titles),
+  /** Les chapitres en ligne et celui à ouvrir ; `pick` change de source, en gardant le chapitre s'il y est aussi. */
+  async openScan(id: string, pick?: Scan) {
+    const item = lib.get(id), scan = pick ?? item.scan;
+    if (!scan) throw new Error("Choisis d'abord une source.");
+    const chapters = await scanChapters(scan.manga), old = item.scan;
+    let i = chapters.findIndex((c) => c.path === old?.chapter);
+    if (i < 0 && old?.label) i = chapters.findIndex((c) => c.label === old.label);
+    if (i >= 0 && old?.position?.done && chapters[i + 1]) i++;
+    if (pick) await lib.update(id, { scan: { source: pick.source, manga: pick.manga, title: pick.title, ...(old?.source === pick.source && old.title === pick.title ? { chapter: old.chapter, position: old.position } : {}), label: old?.label } });
+    return { chapters, file: chapters[Math.max(0, i)].id };
+  },
   setDone: (id: string, fileId: string, done: boolean) => lib.setDone(id, fileId, done, reach(id, fileId)),
   /** « J'ai vu jusqu'à cet épisode » : le statut suit. */
   async seen(id: string, rank: number) {
@@ -621,7 +639,7 @@ const api = {
     const [p] = await pick({ properties: ["openFile"], filters: [{ name: "Sous-titres", extensions: ["srt", "ass", "ssa", "vtt"] }] });
     return p ? { id: `f${p}`, title: path.basename(p) } : null;
   },
-  async comicPages(id: string, fileId: string) { return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
+  async comicPages(id: string, fileId: string) { if (fileId.startsWith("web~")) return (await scanPages(fileId)).length; return (await comic(await filePath(id, fileId), cacheDir())).pages.length; },
   /** Durée et chapitres de toutes les parties audio d'une fiche. */
   async audioParts(id: string, fileId: string): Promise<AudioPart[]> {
     let files: { id: string; path: string }[] = lib.get(id).files.filter((f) => readerFor(f.path) === "audio" && existsSync(f.path));
@@ -682,15 +700,16 @@ async function handle(req: Request): Promise<Response> {
       case "cover": return await sendFile(path.join(lib.coversDir, path.basename(parts[1])), req, { "Cache-Control": "max-age=31536000" });
       case "file": return await sendFile(await filePath(parts[1], parts[2]), req);
       case "page": {
-        const c = await comic(await filePath(parts[1], parts[2]), cacheDir());
-        const i = Number(parts[3]);
+        const i = Number(parts[3]), web = parts[2].startsWith("web~") ? await scanPage(parts[2], i) : null;
+        const c = web ? null : await comic(await filePath(parts[1], parts[2]), cacheDir());
+        const data = web?.data ?? await c!.read(i);
         const w = Number(url.searchParams.get("w"));
         if (w) {
           // vignette ; les formats que macOS ne sait pas réduire passent tels quels
-          const img = nativeImage.createFromBuffer(await c.read(i));
+          const img = nativeImage.createFromBuffer(data);
           if (!img.isEmpty()) return new Response(new Uint8Array(img.resize({ width: Math.min(w, 600), quality: "good" }).toJPEG(78)), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "max-age=3600" } });
         }
-        return new Response(new Uint8Array(await c.read(i)), { headers: { "Content-Type": MIME[extOf(c.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
+        return new Response(new Uint8Array(data), { headers: { "Content-Type": web?.type ?? MIME[extOf(c!.pages[i])] ?? "image/jpeg", "Cache-Control": "max-age=3600" } });
       }
       case "stream": {
         const file = await filePath(parts[1], parts[2]);
@@ -802,6 +821,7 @@ let flushed = false;
 app.on("before-quit", (e) => {
   ff.stopAllStreams();
   stopAniCli();
+  stopScans();
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();

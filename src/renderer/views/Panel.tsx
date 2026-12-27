@@ -8,7 +8,7 @@ import { api } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover, Dialog, Field, Stars, frDate, span, useDraft } from "../ui.tsx";
 import { Episodes } from "./Episodes.tsx";
-import { OnlineDialog, TorrentioDialog } from "./Online.tsx";
+import { OnlineDialog, ScansDialog, TorrentioDialog, useScan } from "./Online.tsx";
 import { Results, useCatalog } from "./Add.tsx";
 
 export function Panel() {
@@ -26,10 +26,11 @@ export function Panel() {
 
 function Sheet({ item }: { item: Item }) {
   const { open, play, run, toast } = useStore();
-  const [modal, setModal] = useState<"" | "ligne" | "torrentio" | "infos" | "catalogue" | "url" | "supprimer">("");
+  const [modal, setModal] = useState<"" | "ligne" | "torrentio" | "scans" | "infos" | "catalogue" | "url" | "supprimer">("");
   const [streaming, setStreaming] = useState(false);
   const [avisFirst] = useState(Boolean(item?.review)); // fixé à l'ouverture : rien ne bouge pendant la frappe
   const [streamSlow, setStreamSlow] = useState(false);
+  const [resume, opening] = useScan(item);
   const set = (patch: Partial<Item>) => void run(api.update(item.id, patch));
   const file = nextFile(item);
   // Les anciennes versions plaçaient les vidéos ani-cli dans un dossier de cache temporaire.
@@ -82,6 +83,8 @@ function Sheet({ item }: { item: Item }) {
                 <div className="stream-track" aria-hidden="true"><i /></div>
               </div>}
             </>}
+            {item.kind === "manga" && <button className={file ? "" : "primary big"} disabled={opening} aria-busy={opening} onClick={() => (item.scan ? void resume() : setModal("scans"))}>{opening ? <LoaderCircle className="stream-spin" size={18} /> : <Globe size={18} />} {opening ? "Ouverture…" : item.scan?.label ? `Reprendre en ligne, ${item.scan.label}` : "Lire en ligne"}</button>}
+            {item.scan && <button disabled={opening} onClick={() => setModal("scans")}><RefreshCw size={16} /> Changer de source</button>}
             {!file && item.steamId && <button className="primary big" onClick={() => void run(api.openUrl(`steam://rungameid/${item.steamId}`))}><Rocket size={18} /> Lancer dans Steam</button>}
             {(item.kind === "film" || item.kind === "serie") && <button className={file ? "" : "primary big"} onClick={() => setModal("torrentio")}><Play size={18} /> Streaming</button>}
             {(item.kind === "film" || item.kind === "serie" || item.kind === "anime") && <button onClick={() => setModal("ligne")}><Globe size={16} /> Regarder en ligne</button>}
@@ -119,6 +122,7 @@ function Sheet({ item }: { item: Item }) {
       </div>
       {modal === "ligne" && <OnlineDialog item={item} onClose={() => setModal("")} />}
       {modal === "torrentio" && <TorrentioDialog item={item} onClose={() => setModal("")} />}
+      {modal === "scans" && <ScansDialog item={item} onClose={() => setModal("")} />}
       {modal === "infos" && <Infos item={item} onClose={() => setModal("")} />}
       {modal === "catalogue" && <Rematch item={item} onClose={() => setModal("")} />}
       {modal === "url" && <CoverUrl item={item} onClose={() => setModal("")} />}

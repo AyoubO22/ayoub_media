@@ -62,9 +62,10 @@ function Side() {
 
 function Reader() {
   const { playing, byId, play, run } = useStore();
-  const item = playing && byId.get(playing.item);
+  const real = playing && byId.get(playing.item), scan = real?.scan;
+  const item = real && playing?.chapters ? { ...real, files: playing.chapters.map((c) => (c.path === scan?.chapter ? { ...c, position: scan.position } : c)) } : real;
   const file = item?.files.find((f) => f.id === playing!.file) ?? playing?.remoteFile;
-  if (!item || !file) return null;
+  if (!playing || !item || !file) return null;
   const type = readerFor(file.path);
   const i = item.files.indexOf(file);
   const next = item.files[i + 1];

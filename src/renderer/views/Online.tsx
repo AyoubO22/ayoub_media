@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ExternalLink, X } from "lucide-react";
-import type { Item, Online as Found } from "../../shared/types.ts";
+import { BookOpen, Check, ExternalLink, X } from "lucide-react";
+import type { Item, Online as Found, Scan, ScanFound } from "../../shared/types.ts";
 import { code, follow, out } from "../../shared/episodes.ts";
 import { PLATFORMS, brand } from "../../shared/platforms.ts";
 import { api } from "../api.ts";
@@ -73,6 +73,46 @@ export function TorrentioDialog({ item, onClose }: { item: Item; onClose(): void
     {error && <p className="hint">{error}</p>}
     {streams && streams.length > 0 && <ul className="places">{streams.map((s, n) => <li key={`${s.url}-${n}`}><button onClick={() => start(s)}><b>{s.name || "Torrentio"}</b><small>{s.title || "Flux vidéo"}</small><ExternalLink size={15} /></button></li>)}</ul>}
     <p className="hint">Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
+  </Dialog>;
+}
+
+/** Ouvre le manga en ligne là où on s'est arrêté, ou dans la source choisie. */
+export function useScan(item: Item): [(pick?: Scan) => Promise<boolean>, boolean] {
+  const { run, play } = useStore();
+  const [busy, setBusy] = useState(false);
+  return [async (pick) => {
+    setBusy(true);
+    const r = await run(api.openScan(item.id, pick));
+    setBusy(false);
+    if (r) play({ item: item.id, file: r.file, chapters: r.chapters });
+    return Boolean(r);
+  }, busy];
+}
+/** Les sources de scans qui ont ce manga. */
+export function ScansDialog({ item, onClose }: { item: Item; onClose(): void }) {
+  const { run } = useStore();
+  const [open, opening] = useScan(item);
+  const [q, setQ] = useState(item.title);
+  const [found, setFound] = useState<ScanFound[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const turn = useRef(0);
+  const search = async (queries: string[]) => {
+    const me = ++turn.current;
+    setBusy(true);
+    setFound(null);
+    const r = await run(api.searchScans(queries));
+    if (me !== turn.current) return;
+    setBusy(false);
+    setFound(r ?? null);
+  };
+  // le titre, le titre d'origine, et sans sous-titre : « Frieren: Beyond Journey's End » est rangé à « Frieren »
+  useEffect(() => { void search([...new Set([item.title, item.originalTitle, item.title.split(/:| - /)[0].trim()].filter((x): x is string => (x?.length ?? 0) > 3 || x === item.title))]); return () => { turn.current++; }; }, []);
+  return <Dialog title="Lire en ligne" onClose={onClose}>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); if (q.trim()) void search([q.trim()]); }}><input type="search" aria-label="Titre à chercher" value={q} onChange={(e) => setQ(e.target.value)} /><button disabled={busy || !q.trim()}>Chercher</button></form>
+    {busy && <p className="hint" role="status">Recherche dans les sources françaises. La première fois, ça peut prendre une vingtaine de secondes.</p>}
+    {found && !found.length && <p>Aucune source n'a ce titre. Essaie un titre plus court, ou en anglais.</p>}
+    {found && found.length > 0 && <ul className="places">{found.map((f) => <li key={f.manga}><button disabled={opening} onClick={async () => { if (await open({ source: f.source, manga: f.manga, title: f.title })) onClose(); }}><b>{f.title}</b><small>{f.source}, {f.count > 1 ? `${f.count} chapitres ou tomes` : "1 chapitre"}</small><BookOpen size={15} /></button></li>)}</ul>}
+    <p className="hint">Les pages viennent de sites tiers, par Suwayomi. Utilise uniquement des contenus pour lesquels tu disposes des droits nécessaires.</p>
   </Dialog>;
 }
 
