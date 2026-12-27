@@ -31,23 +31,25 @@ test("mise à jour : choix de la version, clé jamais envoyée ailleurs, emprein
   const base = `http://127.0.0.1:${(srv.address() as any).port}`;
   try {
     const o = (await findUpdate("bonne", 10, "arm64", base))!;
-    assert.equal(o.version, "1.0.12"); // 13 est périmée, 20 vient d'ailleurs, 21 a échoué
+    assert.equal(o.n, 12); // 13 est périmée, 20 vient d'ailleurs, 21 a échoué
     assert.equal(await findUpdate("bonne", 13, "arm64", base), null);
     await assert.rejects(findUpdate("fausse", 1, "arm64", base), /périmée/);
     const f = path.join(await mkdtemp(path.join(os.tmpdir(), "maj-")), "v.zip");
     await download(o, "bonne", f, () => {});
     assert.deepEqual(await readFile(f), data);
     assert.deepEqual(leaks, [undefined]);
-    const rel = (n: number, more = {}) => ({ tag_name: `v1.0.${n}`, assets: [{ id: n, name: "Ayoub-Media-puce-Apple.dmg", state: "uploaded", digest: `sha256:${sha}`, size: data.length }], ...more });
+    const rel = (n: number, more = {}, serie = 1) => ({ tag_name: `v${serie}.0.${n}`, assets: [{ id: n, name: "Ayoub-Media-puce-Apple.dmg", state: "uploaded", digest: `sha256:${sha}`, size: data.length }], ...more });
     releases = [rel(9), rel(30), rel(28), rel(31, { draft: true }), rel(32, { assets: [] }), rel(33, { prerelease: true })];
     const p = (await findUpdate("bonne", 10, "arm64", base))!;
     assert.deepEqual([p.version, p.dmg], ["1.0.30", true]);
     await download(p, "bonne", f, () => {}); assert.deepEqual(await readFile(f), data); assert.deepEqual(leaks, [undefined, undefined]);
     assert.equal(await findUpdate("bonne", 32, "arm64", base), null); // jamais une fabrication quand les releases sont lisibles
-    releases = []; assert.equal((await findUpdate("bonne", 10, "arm64", base))!.version, "1.0.12");
+    releases = [rel(30), rel(34, {}, 2), rel(31)]; assert.equal((await findUpdate("bonne", 31, "arm64", base))!.version, "2.0.34"); // de la 1.0 à la 2.0
+    assert.equal(await findUpdate("bonne", 34, "arm64", base), null);
+    releases = []; assert.equal((await findUpdate("bonne", 10, "arm64", base))!.n, 12);
     await assert.rejects(download({ ...o, sha256: "0".repeat(64) }, "bonne", f, () => {}), /abîmé/);
   } finally { srv.close(); other.close(); }
-  assert.equal(buildNumber("1.0.42"), 42); assert.equal(buildNumber("0.1.0"), 0);
+  assert.equal(buildNumber("1.0.42"), 42); assert.equal(buildNumber("2.0.43"), 43); assert.equal(buildNumber("0.1.0"), 0); assert.equal(buildNumber("2.0.0"), 0);
 });
 
 test("mise à jour : échange après la fermeture, ancienne version remise en cas de problème", async () => {
