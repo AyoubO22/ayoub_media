@@ -489,7 +489,7 @@ const api = {
   async findRemoteSubtitle(id: string, season: number | undefined, episode: number | undefined, lang: string, again?: boolean) {
     const item = lib.get(id);
     const p = await findSubtitleByTitle(item, { id: "remote", path: "", label: "Streaming", season, episode }, lang, settings.openSubtitlesKey, cacheDir(), again);
-    return p && { id: `f${p}`, title: `${lang.toUpperCase()}, OpenSubtitles` };
+    return p && { id: `f${p}` };
   },
   async remoteSubtitleFile(subId: string) {
     if (!subId.startsWith("f")) throw new Error("Sous-titre distant invalide.");

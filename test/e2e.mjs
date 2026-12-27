@@ -21,6 +21,8 @@ const sonyServer = http.createServer((q, r) => {
   const u = new URL(q.url, "http://x"), json = (d) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(d)); };
   const played = (titleId, name, playDuration, lastPlayedDateTime) => ({ titleId, name, playDuration, lastPlayedDateTime, category: "ps5_native_game" });
   if (u.pathname === "/stream/movie/tt0000001.json") return void readFile(path.join(tmp, "torrentio.json"), "utf8").then((d) => json(JSON.parse(d)));
+  if (u.pathname === "/flux.mp4") return void readFile(path.join(disk, "Films/La Traversée (2019).mp4")).then((d) => { r.writeHead(200, { "content-type": "video/mp4", "content-length": d.length }); r.end(d); });
+  if (u.pathname === "/en.vtt") { r.writeHead(200, { "content-type": "text/vtt" }); return r.end("WEBVTT\n\n00:00:00.000 --> 00:09:00.000\nEnglish line\n"); }
   if (u.pathname === "/oauth/authorize") { r.writeHead(200, { "content-type": "text/html" }); return r.end('<h1>Faux Sony</h1><a href="/ok">Continuer</a>'); }
   if (u.pathname === "/ok") { r.writeHead(302, { location: "com.scee.psxandroid.scecompcall://redirect?code=abc" }); return r.end(); }
   if (u.pathname === "/oauth/token") return json({ access_token: "a", expires_in: 3600, refresh_token: "b", refresh_token_expires_in: 5e6 });
@@ -33,9 +35,13 @@ const sonyServer = http.createServer((q, r) => {
 await new Promise((ok) => sonyServer.listen(0, "127.0.0.1", ok));
 sonyServer.unref();
 await writeFile(path.join(tmp, "data/settings.json"), JSON.stringify({ libraryDir: path.join(tmp, "biblio"), theme: "dark", torrentioManifestUrl: `http://127.0.0.1:${sonyServer.address().port}/manifest.json` }));
+// un faux ani-cli, trouvé avant le vrai
+const bin = path.join(tmp, "bin"), flux = `http://127.0.0.1:${sonyServer.address().port}`;
+await mkdir(bin);
+await writeFile(path.join(bin, "ani-cli"), `#!/bin/sh\nprintf 'All links:\\n1080 >${flux}/flux.mp4\\nSelected link:\\n${flux}/flux.mp4\\nAudio:\\n\\nSubtitles:\\n${flux}/en.vtt\\n'\n`, { mode: 0o755 });
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix|torrent)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -179,6 +185,28 @@ try {
     await page.keyboard.press("Escape"); await closeReader();
     await page.getByRole("button", { name: /^(Ouvrir|Reprendre|Lire|Revoir)/ }).first().click(); await page.getByText("Trouvé en ligne").waitFor(); assert.equal(await asked(), n); await closeReader();
     await app.evaluate(({ net }) => { net.fetch = globalThis.vraiFetch; });
+  });
+  await step("anime en streaming : français d'OpenSubtitles, anglais d'ani-cli toujours là", async () => {
+    await app.evaluate(({ net }) => {
+      globalThis.vraiFetch = net.fetch; const vrai = net.fetch.bind(net);
+      net.fetch = async (u, i) => {
+        u = String(u); if (!/opensubtitles|sous-titres\.example/.test(u)) return vrai(u, i);
+        const q = new URL(u).searchParams;
+        if (u.includes("/features?")) return new Response(JSON.stringify({ data: [{ attributes: { title: "essai flux", seasons: [{ season_number: 2, episodes: [{ episode_number: 13 }, { episode_number: 14 }] }] } }] }));
+        if (u.includes("/subtitles?")) return new Response(JSON.stringify({ data: q.get("episode_number") === "13" && q.get("season_number") === "2" ? [{ attributes: { files: [{ file_id: 9 }], feature_details: { feature_type: "Episode", parent_title: "Essai Flux", season_number: 2, episode_number: 13 } } }] : [] }));
+        if (u.endsWith("/download")) return new Response(JSON.stringify({ link: "https://sous-titres.example/9" }));
+        return new Response("1\n00:00:00,000 --> 00:09:00,000\nLigne française\n");
+      };
+    });
+    const made = await page.evaluate(() => window.bridge.call("create", [{ kind: "anime", title: "Essai Flux Final Season", total: 12 }]).then((r) => r.ok));
+    try {
+      await openSheet("Anime", "Essai Flux"); await page.getByRole("button", { name: "Regarder en streaming" }).click();
+      await page.getByText("Ligne française").waitFor(); assert.equal(await page.getByText("English line").count(), 0);
+      const pick = async (n) => { await page.mouse.move(300, 300); await page.mouse.move(320, 320); await page.getByRole("button", { name: "Sous-titres", exact: true }).click(); await page.getByRole("button", { name: n }).click(); await page.getByRole("button", { name: "Sous-titres", exact: true }).click(); };
+      await pick("Anglais, ani-cli"); await page.getByText("English line").waitFor(); assert.equal(await page.getByText("Ligne française").count(), 0);
+      await pick("Français, OpenSubtitles"); await page.getByText("Ligne française").waitFor(); await shot("03-streaming-francais");
+      await closeReader();
+    } finally { await page.evaluate((id) => window.bridge.call("remove", [id]), made.id); await app.evaluate(({ net }) => { net.fetch = globalThis.vraiFetch; }); }
   });
   const snd = () => page.evaluate(() => { const a = document.querySelector("audio"); return a && { t: a.currentTime, paused: a.paused, rate: a.playbackRate }; });
   const row = (label) => page.locator(".files .file", { hasText: label });
