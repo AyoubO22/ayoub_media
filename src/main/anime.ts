@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
-import { access, mkdtemp, readdir } from "node:fs/promises";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { access } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { spawn } from "node:child_process";
 
 const exec = promisify(execFile);
 
@@ -19,66 +18,56 @@ async function aniCliPath(): Promise<string> {
   throw new Error("ani-cli n'est pas installé. Installe-le puis réessaie.");
 }
 
-/** Télécharge l'épisode demandé avec ani-cli pour le passer au lecteur intégré. */
-export async function downloadWithAniCli(title: string, episode: number | undefined, cache: string) {
-  const aniCli = await aniCliPath();
-  const dir = await mkdtemp(path.join(cache, "ani-cli-"));
-  const args = ["--download", "--select-nth", "1", ...(episode === undefined ? [] : ["--episode", String(episode)]), title];
-  const pathEnv = ["/opt/homebrew/bin", "/usr/local/bin", process.env.PATH].filter(Boolean).join(path.delimiter);
-  const child = spawn(aniCli, args, {
-    stdio: ["ignore", "ignore", "pipe"],
-    env: {
-      ...process.env,
-      PATH: pathEnv,
-      TERM: process.env.TERM || "xterm-256color",
-      NO_COLOR: "1",
-      ANI_CLI_NON_INTERACTIVE: "1",
-      ANI_CLI_MODE: "sub",
-      ANI_CLI_DOWNLOAD_DIR: dir,
-    },
-  });
-  let error = "";
-  child.stderr?.on("data", (d) => { error += String(d); });
-  await new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) return resolve();
-      if (/HTTP\s*429|status\s*429/i.test(error)) return reject(new Error("Miruro limite temporairement les demandes (HTTP 429). Attends une à deux minutes puis réessaie."));
-      reject(new Error(error.replace(/\x1B\[[0-?]*[ -\/]*[@-~]/g, "").trim() || `ani-cli s'est arrêté avec le code ${code}.`));
-    });
-  });
-  const files = (await readdir(dir, { recursive: true })).filter((f) => /\.(mkv|mp4|m4v|webm|avi)$/i.test(f));
-  if (!files.length) throw new Error("ani-cli n'a téléchargé aucune vidéo.");
-  return path.join(dir, files[0]);
+type Stream = Awaited<ReturnType<typeof resolve>>;
+const pending = new Map<string, Promise<Stream>>();
+const running = new Set<ChildProcess>();
+
+/** Arrête ani-cli et tout ce qu'il a lancé (menu, curl…) : chaque lancement a son propre groupe. */
+function stop(child: ChildProcess) {
+  try { process.kill(-child.pid!, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+}
+export function stopAniCli() { for (const child of running) stop(child); }
+
+/** Résout l'épisode sans téléchargement. Une demande identique déjà en cours est partagée, pas relancée. */
+export function streamWithAniCli(title: string, episode: number, timeout = 60_000): Promise<Stream> {
+  const key = JSON.stringify([title, episode]);
+  const current = pending.get(key);
+  if (current) return current;
+  const job = resolve(title, episode, timeout).finally(() => pending.delete(key));
+  pending.set(key, job);
+  return job;
 }
 
-/** Résout l'épisode sans téléchargement. ani-cli imprime le lien choisi en mode debug. */
-export async function streamWithAniCli(title: string, episode: number | undefined) {
+/** ani-cli imprime le lien choisi en mode debug. Sans épisode, il ouvrirait un menu invisible et attendrait sans fin. */
+async function resolve(title: string, episode: number, timeout: number) {
   const aniCli = await aniCliPath();
-  const args = ["--select-nth", "1", ...(episode === undefined ? [] : ["--episode", String(episode)]), title];
+  const args = ["--select-nth", "1", "--episode", String(episode), title];
   const pathEnv = ["/opt/homebrew/bin", "/usr/local/bin", process.env.PATH].filter(Boolean).join(path.delimiter);
   const child = spawn(aniCli, args, {
+    detached: true,
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
       PATH: pathEnv,
       TERM: process.env.TERM || "xterm-256color",
       NO_COLOR: "1",
-      ANI_CLI_NON_INTERACTIVE: "1",
       ANI_CLI_PLAYER: "debug",
     },
   });
-  let output = "", error = "";
+  running.add(child);
+  let output = "", error = "", late = false;
   child.stdout?.on("data", (d) => { output += String(d); });
   child.stderr?.on("data", (d) => { error += String(d); });
-  await new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(() => { late = true; stop(child); }, timeout);
+  await new Promise<void>((done, reject) => {
     child.once("error", reject);
     child.once("close", (code) => {
-      if (code === 0) return resolve();
+      if (late) return reject(new Error("ani-cli ne répond pas. Réessaie dans un instant."));
+      if (code === 0) return done();
       if (/HTTP\s*429|status\s*429/i.test(error)) return reject(new Error("Miruro limite temporairement les demandes (HTTP 429). Attends une à deux minutes puis réessaie."));
       reject(new Error(error.replace(/\x1B\[[0-?]*[ -\/]*[@-~]/g, "").trim() || `ani-cli s'est arrêté avec le code ${code}.`));
     });
-  });
+  }).finally(() => { clearTimeout(timer); running.delete(child); });
   const clean = output.replace(/\x1B\[[0-?]*[ -\/]*[@-~]/g, "");
   const video = clean.match(/Selected link:\s*\n([^\s]+(?:\n[^\s]+)*)/i)?.[1]?.trim().split(/\s/)[0];
   const subtitle = clean.match(/Subtitles:\s*\n([^\s]+)/i)?.[1]?.trim();

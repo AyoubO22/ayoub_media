@@ -13,7 +13,7 @@ import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
 import { trailerOf } from "./trailer.ts";
 import { whereToWatch } from "./watch.ts";
-import { streamWithAniCli } from "./anime.ts";
+import { stopAniCli, streamWithAniCli } from "./anime.ts";
 import { findSubtitle, findSubtitleByTitle } from "./opensubtitles.ts";
 import { getImage, setFetch } from "./http.ts";
 import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type Entry } from "./importers.ts";
@@ -470,7 +470,7 @@ const api = {
     const item = lib.get(id);
     if (item.kind !== "anime") throw new Error("ani-cli est réservé aux fiches anime.");
     const file = fileId ? item.files.find((f) => f.id === fileId) : nextFile(item);
-    const episode = file?.episode ?? (item.progress ? item.progress + 1 : undefined);
+    const episode = file?.episode ?? (item.progress ?? 0) + 1;
     const resolved = await streamWithAniCli(item.title, episode);
     const token = randomUUID();
     remoteStreams.set(token, { url: resolved.video, referer: resolved.referer, origin: resolved.origin, audio: resolved.audio, subtitle: resolved.subtitle, hls: resolved.hls });
@@ -800,6 +800,7 @@ app.on("window-all-closed", () => { ff.stopAllStreams(); closeComics(); if (proc
 let flushed = false;
 app.on("before-quit", (e) => {
   ff.stopAllStreams();
+  stopAniCli();
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
