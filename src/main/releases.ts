@@ -114,7 +114,7 @@ export class Releases {
     const put = (i: Item, f: Found | undefined) => {
       // entre le dernier épisode et le mot « fini », AniList ne donne plus aucune date : garder celles qu'on avait
       const old = this.all[i.id];
-      if (f && old?.ref === refOf(i) && old.eps.some((e) => e.t) && !f.eps.some((e) => e.t)) f = { ...f, eps: old.eps };
+      if (f && old?.ref === refOf(i) && old.eps.some((e) => e.t) && !f.eps.some((e) => e.t)) f = { ...f, eps: old.eps.map((e) => (e.t && e.t > Date.now() ? { ...e, t: null } : e)) }; // une sortie annulée n'est plus annoncée
       if (f?.eps.length || f?.sequel) this.all[i.id] = { ...f, ref: refOf(i), checked: Date.now() }; else this.misses.set(i.id, Date.now());
     };
     const miss = (i: Item, e: unknown) => { this.misses.set(i.id, Date.now() - 11 * HOUR); console.error("[épisodes]", i.title, (e as Error).message); };
@@ -130,7 +130,7 @@ export class Releases {
       }
     }
     for (const i of due.filter((x) => x.kind === "serie")) {
-      try { const old = this.all[i.id], id = (old?.ref === refOf(i) && old.tvmaze) || await tvmazeId(i, this.o.settings()); const k = this.o.settings(); put(i, id ? { ...await tvmazeSchedule(id, k), tvmaze: id } : undefined); if (k.tvdbKey && this.all[i.id]?.fr === undefined) this.misses.set(i.id, Date.now()); } catch (e) { miss(i, e); }
+      try { const old = this.all[i.id], id = (!force.has(i.id) && old?.ref === refOf(i) && old.tvmaze) || await tvmazeId(i, this.o.settings()); const k = this.o.settings(); put(i, id ? { ...await tvmazeSchedule(id, k), tvmaze: id } : undefined); if (k.tvdbKey && this.all[i.id]?.fr === undefined) this.misses.set(i.id, Date.now()); } catch (e) { miss(i, e); }
       this.o.send(this.all);
       await new Promise((r) => setTimeout(r, 700));
     }

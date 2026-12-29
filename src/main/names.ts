@@ -60,14 +60,14 @@ export function parseVideo(file: string, series = false): VideoName {
     [/(?:\b(?:episode|épisode|ep|e)[ ._-]*)(\d{1,4})\b/i, false],
     [/\s-\s(\d{1,4})(?:v\d)?(?=\s|$|\[|\()/, false],
     [/^(\d{1,3})(?=$|[ ._-])/, false],
-    // « Naruto 001 VF » : le dernier nombre avant les étiquettes
-    ...(series || dirSeason !== undefined ? [[/(?<=\S[ ._-]+)(\d{2,4})(?=$|[ ._-])(?!.*[ ._-]\d{2,4}(?:$|[ ._-]))/, false] as [RegExp, boolean]] : []),
+    // « Naruto 001 VF » : le dernier nombre avant les étiquettes, sauf « Film 10 » et « Evangelion.2.22 »
+    ...(series || dirSeason !== undefined ? [[/(?<!\b\d\.|\b(?:film|movie)[ ._-]+)(?<=\S[ ._-]+)(\d{2,4})(?=$|[ ._-])(?!.*[ ._-]\d{2,4}(?:$|[ ._-]))/i, false] as [RegExp, boolean]] : []),
   ];
   for (const [i, [re, both]] of PATTERNS.entries()) {
     const m = (i === 6 ? s.replace(JUNK, "") : s).match(re);
     if (!m) continue;
     // « WALL-E.2008 », « Matrix - 1999 » : une année, pas un épisode
-    if (!both && isYear(m[1])) continue;
+    if (!both && isYear(m[1]) && !/^(?:[eé]p|e\d)/i.test(m[0])) continue;
     // « 12 hommes en colère » n'est un épisode que dans un dossier de saison, « 01 » seul l'est toujours
     if (i === 5 && dirSeason === undefined && m[0] !== s) continue;
     const before = s.slice(0, m.index);

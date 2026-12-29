@@ -97,6 +97,9 @@ test("noms de fichiers : années, épisodes sans tiret, dossiers sans titre", ()
   assert.deepEqual(v("/S/Loki/Saison 1 VF/01.mkv"), ["Loki", undefined, 1, 1]);
   assert.deepEqual(v("/A/One.Piece.1070.VOSTFR.1080p.mkv", true), ["One Piece", undefined, undefined, 1070]);
   assert.deepEqual(v("/A/Mob Psycho 100 05 VOSTFR.mkv", true), ["Mob Psycho 100", undefined, undefined, 5]);
+  assert.deepEqual(v("/A/Animes/Films/Evangelion.2.22.You.Can.mkv", true)[3], undefined);
+  assert.deepEqual(v("/A/One Piece Film 10 Strong World.mkv", true)[3], undefined);
+  assert.equal(v("/S/Demain nous appartient - Episode 1950.mkv")[3], 1950);
   assert.deepEqual(v("/F/Ocean's 11.mkv"), ["Ocean's 11", undefined, undefined, undefined]);
   assert.equal(titleDir("/L/Dune/CD1/01.mp3"), "Dune"); assert.equal(titleDir("/L/1984/01.mp3"), "1984");
   assert.deepEqual([parseVolume("/M/Naruto/Tome 1/Chapitre 2.cbz").title, parseVolume("/B/Tintin - 03 - Titre.cbz").volume], ["Naruto", 3]);
@@ -106,11 +109,21 @@ test("noms de fichiers : années, épisodes sans tiret, dossiers sans titre", ()
   assert.deepEqual(groups.map((g) => [g.kind, g.title, g.year, g.existingId]).sort((a, b) => `${a}` < `${b}` ? -1 : 1), [["film", "Bambi", "1942", undefined], ["film", "Dune", "1984", undefined], ["film", "Dune", "2021", "dune-2021"], ["serie", "Trailer Park Boys", undefined, undefined]]);
 });
 
+test("analyse : accents de macOS, dossiers « Anime » imbriqués, films nommés par leur dossier", () => {
+  const nfd = "/D/Films/Amélie (2001).mkv".normalize("NFD"), root = { path: "/D", kind: "auto" } as const;
+  assert.deepEqual(groupFiles([nfd], root, [{ id: "a", kind: "film", title: "Amélie", files: [{ path: nfd }] } as unknown as Item]), []);
+  const kind = (p: string) => groupFiles([p], root, [])[0]?.kind;
+  assert.deepEqual(["/D/Films/Anime/Akira (1988).mkv", "/D/Séries/Animes/Naruto/Naruto 001 VF.mkv", "/D/Films animés/Bambi (1942).mkv", "/D/Dessins animés/Tom/Tom S01E01.mkv"].map(kind), ["anime", "anime", "film", "serie"]);
+  assert.deepEqual(groupFiles(["/D/Titanic (1997)/01.avi", "/D/Avatar (2009)/01.avi", "/D/21.mkv"], { path: "/D", kind: "film" }, []).map((g) => g.title).sort(), ["21", "Avatar", "Titanic"]);
+});
+
 test("catalogues : pas l'épisode voisin, l'année exacte d'abord ; un CSV d'Excel garde ses accents", async () => {
   const r = (title: string, year?: string) => ({ catalog: "x", id: `${title}${year}`, title, year }) as any;
   assert.equal(bestMatch([r("God of War")], "God of War III"), undefined);
   assert.equal(bestMatch([r("Dune: Part Two", "2024")], "Dune: Part")?.year, "2024");
   assert.equal(bestMatch([r("Scream", "2023"), r("Scream", "2022")], "Scream", "2022")?.year, "2022");
+  assert.equal(bestMatch([r("Hunter x Hunter (2011)", "2011")], "Hunter x Hunter", "2011")?.year, "2011");
+  assert.equal(bestMatch([r("Rocky II", "1979")], "Rocky", "1979"), undefined);
   const { entries } = await readImport("films.csv", Buffer.from("Titre;Année;Réalisateur\nAmélie;2001;Jeunet\n", "latin1"), "film");
   assert.deepEqual([entries[0].title, entries[0].year, entries[0].creator], ["Amélie", "2001", "Jeunet"]);
 });

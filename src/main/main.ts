@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings, ZlibBook, Scan } from "../shared/types.ts";
-import { KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
+import { IMAGE_EXT, KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
@@ -170,7 +170,7 @@ let reopen = false;
 let last = false;
 app.on("will-quit", (e) => {
   // en se fermant, la fenêtre envoie la dernière position : on lui laisse le temps de s'écrire
-  if (!last && lib) { e.preventDefault(); last = true; void lib.flush().then(() => app.quit()); return; }
+  if (!last && lib) { e.preventDefault(); last = true; void lib.flush().then(() => setTimeout(() => app.quit())); return; } // au tour suivant : Electron ignore un « quitter » lancé pendant celui-ci
   updater.install(reopen);
 });
 
@@ -395,7 +395,8 @@ const sameBook = (title: string, creator?: string, isbn?: string) =>
 /** Un dossier et ce qu'il contient, ou le dossier lui-même s'il n'y a que des images (et leur ComicInfo.xml). */
 async function inside(dir: string): Promise<string[]> {
   const l = await walk(dir);
-  return l.some((p) => readerFor(p) !== "external") ? l : [`${dir}/`];
+  if (l.some((p) => readerFor(p) !== "external")) return l;
+  return (await readdir(dir)).some((n) => IMAGE_EXT.has(extOf(n))) ? [`${dir}/`] : l;
 }
 /** Des fichiers ont changé de dossier : les fiches et les synchronisations suivent. */
 async function follow(from: string, to: string) {
@@ -647,7 +648,7 @@ const api = {
         const e = await epubInfo(g.files[0].path).catch(() => null);
         if (e) data = { title: e.title, creator: e.creator, isbn: e.isbn };
         const same = g.kind === "livre" && e?.title && sameBook(e.title, e.creator, e.isbn);
-        if (same) { await lib.addFiles(same.id, g.files); continue; }
+        if (same && !same.files.some((f) => extOf(f.path) === "epub")) { await lib.addFiles(same.id, g.files); continue; } // deux tomes portent souvent le même titre à l'intérieur
       }
       const item = await lib.create({ ...data, kind: g.kind, title: data.title || g.title, year: g.year });
       await lib.addFiles(item.id, g.files);
@@ -683,12 +684,14 @@ const api = {
     // un dossier qui contient déjà une bibliothèque est ouvert tel quel ; sinon on y copie l'actuelle, sans effacer l'ancienne
     const copy = !existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"));
     if (copy) {
-      for (const d of ["covers", "sync", "Z-Library"]) if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true });
+      const bring = async (d: string) => { if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true }); };
+      await bring("sync"); await bring("Z-Library");
       // les fiches en dernier et sous un autre nom : une copie interrompue ne passe jamais pour une bibliothèque entière
       const half = path.join(p, "items.copie");
       await rm(half, { recursive: true, force: true });
       await lib.flush();
       await cp(path.join(from, "items"), half, { recursive: true, filter: (f) => !f.endsWith(".tmp") });
+      await bring("covers"); // après les fiches : celles complétées pendant la copie ont déjà leur image
       await rename(half, path.join(p, "items"));
     }
     await saveSettings({ libraryDir: p });

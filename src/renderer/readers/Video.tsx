@@ -92,6 +92,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     if (!v) return;
     const me = ++turn.current;
     setWaiting(true);
+    setError("");
     setMode(m);
     setAudio(a);
     try {
@@ -306,7 +307,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     const off = bridge.on((name, d) => { if (name === "tele") onCast.current(d); });
     return () => { off(); void api.castStop(); };
   }, []);
-  const toggle = () => { const v = video.current; if (cast) { if (cast.state === "play") void run(api.castPlay(Boolean(cast.paused))); return; } if (v) { if (v.paused) void v.play().catch(() => {}); else v.pause(); } };
+  const toggle = () => { const v = video.current; if (cast) { if (cast.state === "play") void run(api.castPlay(Boolean(cast.paused))); return; } if (!v) return; if (v.ended && mode !== "direct" && !remoteUrl) void load(mode, audio, now() / duration > 0.92 ? 0 : now()); /* flux coupé : reprendre ici, pas au début du flux */ else { if (v.paused) void v.play().catch(() => {}); else v.pause(); } };
   const record = (flush = false) => {
     const t = now();
     if (!duration || t < 5) return;

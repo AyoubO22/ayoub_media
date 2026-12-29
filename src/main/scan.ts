@@ -7,7 +7,8 @@ import { parseTitle, parseVideo, parseVolume, titleDir } from "./names.ts";
 
 const SKIP = /^(\.|\$|@eaDir$|System Volume Information$|node_modules$)|\.(app|photoslibrary|photolibrary|bundle)$/i;
 const SAMPLE = /(^|[\s._-])(sample|trailer(?![\s._-]park)|bande[ ._-]annonce)([\s._-]|$)/i;
-const ANIME = /(?<!\b(dessins?|films?|series?) )\b(animes?|japanim)\b/;
+/** « Animes » et « Films/Anime », mais ni « Dessins animés » ni « Films animés ». */
+const isAnime = (dir: string) => /\b(animes?|japanim)\b/.test(norm(dir)) && !/dessins? anim|(films?|s[ée]ries?) animé/i.test(dir.normalize());
 const COMIC = new Set(["cbz", "cbr"]);
 
 export async function walk(root: string, onProgress: (n: number) => void = () => {}): Promise<string[]> {
@@ -64,7 +65,7 @@ export function groupFiles(paths: string[], root: Root, items: Iterable<Item>): 
   for (const raw of paths) {
     const isDir = raw.endsWith("/");
     const p = isDir ? raw.slice(0, -1) : raw;
-    if (known.has(p)) continue;
+    if (known.has(p.normalize())) continue;
     const ext = isDir ? "" : extOf(p);
     const name = path.basename(p);
     const rel = path.relative(root.path, p);
@@ -72,10 +73,13 @@ export function groupFiles(paths: string[], root: Root, items: Iterable<Item>): 
 
     if (VIDEO_EXT.has(ext)) {
       if (SAMPLE.test(name)) continue;
-      const v = forced === "film" ? { ...parseTitle(name.slice(0, -(ext.length + 1))), season: undefined, episode: undefined, fansub: false }
-        : parseVideo(p, forced === "serie" || forced === "anime" || (!forced && ANIME.test(where)));
+      const anime = [...path.dirname(rel).split("/"), path.basename(root.path)].some(isAnime);
+      const own = name.slice(0, -(ext.length + 1));
+      // « Titanic (1997)/01.avi » : le titre est celui du dossier
+      const v = forced === "film" ? { ...parseTitle(/^0?\d$/.test(own) && path.dirname(rel) !== "." ? titleDir(p) : own), season: undefined, episode: undefined, fansub: false }
+        : parseVideo(p, forced === "serie" || forced === "anime" || (!forced && anime));
       const kind: Kind = forced && ["film", "serie", "anime"].includes(forced) ? forced
-        : ANIME.test(where) || (v.fansub && v.episode !== undefined) ? "anime"
+        : anime || (v.fansub && v.episode !== undefined) ? "anime"
         : v.episode !== undefined ? "serie" : "film";
       const label = v.episode !== undefined ? (v.season !== undefined ? `S${pad(v.season)}E${pad(v.episode)}` : `Épisode ${v.episode}`) : name;
       // deux films homonymes d'années différentes restent séparés
