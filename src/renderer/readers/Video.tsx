@@ -129,8 +129,10 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
               // coupure en pleine lecture : reprendre où on en était, sinon l'image reste figée
               if (v.currentTime > was + 10) { was = v.currentTime; tries = 0; }
               if (++tries > 4) setError(why.message);
-              else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) player.recoverMediaError();
-              else window.setTimeout(() => { if (hls.current === player) player.startLoad(); }, 2000 * tries);
+              else window.setTimeout(() => {
+                if (hls.current !== player) return;
+                if (data.type === Hls.ErrorTypes.MEDIA_ERROR) player.recoverMediaError(); else player.startLoad();
+              }, 2000 * (tries - 1));
             });
             player.attachMedia(v);
           });
