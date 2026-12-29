@@ -64,15 +64,22 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
       if (!got.ok) throw new Error(await got.text());
       const data = await got.arrayBuffer();
       if (!on) return;
-      const b = ePub();
+      const b = ePub() as any; // on répare ici ce qu'epubjs ne déclare pas
       book.current = b;
-      await b.open(data, "binary"); // « ready » n'échoue jamais : un fichier abîmé tournerait sans fin
-      await b.ready;
+      const opening = b.open(data, "binary"), make = b.archive.createUrl.bind(b.archive), read = b.archive.handleResponse.bind(b.archive);
+      // une image annoncée mais absente décalait toutes les suivantes
+      b.archive.createUrl = (u: string, o: unknown) => make(u, o).catch(() => "data:,");
+      // un chapitre mal formé s'arrêtait à sa première erreur : relu comme une page web
+      b.archive.handleResponse = (r: string, t: string) => { const d = read(r, t); return t === "xhtml" && d.querySelector("parsererror") ? new DOMParser().parseFromString(r, "text/html") : d; };
+      await opening; // et non « ready », qui n'échoue jamais : un fichier abîmé tournerait sans fin
       // les images et les styles du livre ne sont prêts qu'ensuite ; au pire, on ouvre sans eux
       await Promise.race([b.opened, new Promise((r) => setTimeout(r, 15_000))]);
+      const toc = await b.loadNavigation(b.packaging).catch(() => null); // sommaire annoncé mais absent
       if (!on) return;
+      // « 1.jpg » se remplaçait aussi au milieu de « 11.jpg »
+      b.resources.substitute = (html: string, url: string) => { const m = new Map(b.resources.relativeTo(url).map((u: string, i: number) => [u, b.resources.replacementUrls[i]])); return html.replace(/(["'(])([^"'()<>]+)(?=["')])/g, (all, q, u) => (m.has(u) ? q + m.get(u) : all)); };
       // le sommaire donne ses adresses depuis son propre dossier
-      const nav = b.packaging.navPath || b.packaging.ncxPath || "";
+      const nav: string = b.packaging.navPath || b.packaging.ncxPath || "";
       const from = (href: string) => {
         if (!nav.includes("/")) return href;
         const u = new URL(href, `http://livre/${nav}`), to = decodeURI(u.pathname.slice(1));
@@ -81,10 +88,10 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
       b.spine.each((s: { href?: string; linear?: boolean }) => { if (!s.href) s.linear = false; }); // chapitre absent du livre : il bloquerait le découpage
       const flat: Chapter[] = [];
       const walk = (l: NavItem[], depth: number) => { for (const t of l) { const href = from(t.href); flat.push({ label: t.label.trim(), depth, href, section: (b.spine.get(href.split("#")[0]) as unknown as Section | null)?.index ?? -1 }); if (t.subitems) walk(t.subitems, depth + 1); } };
-      walk(b.navigation.toc, 0);
+      walk(toc?.toc ?? [], 0);
       setToc(flat);
       setReady(true);
-      (b.locations as unknown as { pause: number }).pause = 0; // 100 ms d'attente par chapitre, sinon
+      b.locations.pause = 0; // 100 ms d'attente par chapitre, sinon
       await b.locations.generate(CHUNK);
       if (!on) return;
       split.current = true;

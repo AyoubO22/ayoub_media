@@ -780,6 +780,7 @@ const api = {
   addTime: (id: string, field: "readTime" | "listenTime", seconds: number) => lib.addTime(id, field, seconds),
   /** Lecteur fermé : les archives sont rendues au disque, et le torrent arrête de se télécharger. */
   releaseFiles() {
+    castTurn++; void stopCast(); // d'abord la télé : sinon ffmpeg redemande le torrent, qui repart seul
     closeComics();
     if (torrentEngine) void torrentEngine.stop().then(trimTorrents);
   },

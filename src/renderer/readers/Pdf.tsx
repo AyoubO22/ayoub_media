@@ -63,7 +63,7 @@ export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) 
         save.current({ value: viewer.currentPageNumber, total });
       });
       bus.on("pagerendered", bookReady);
-      bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => { setPage(pageNumber); save.current({ value: pageNumber, total, done: pageNumber >= total }); });
+      bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => { setPage(pageNumber); save.current({ value: pageNumber, total, done: pageNumber + (viewer.spreadMode === 2 && pageNumber % 2 === 0 ? 1 : 0) >= total }); }); // côte à côte, seule la page de gauche est annoncée
       bus.on("scalechanging", ({ scale: s }: { scale: number }) => setScale(s));
       const count = ({ matchesCount: m }: any) => setHits(m?.total ? `${m.current} sur ${m.total}` : "");
       bus.on("updatefindmatchescount", count);
@@ -98,6 +98,7 @@ export default function PdfReader({ item, file, onClose, onNext }: ReaderProps) 
         const pg = await v.current!.doc.getPage(n), vp = pg.getViewport({ scale: 300 / pg.getViewport({ scale: 1 }).width });
         const canvas = Object.assign(document.createElement("canvas"), { width: vp.width, height: vp.height });
         await pg.render({ canvas, viewport: vp }).promise;
+        pg.cleanup(); // sinon chaque page scannée survolée reste décodée en mémoire
         return canvas.toDataURL("image/jpeg", 0.75);
       })();
       t.catch(() => m.delete(n));
