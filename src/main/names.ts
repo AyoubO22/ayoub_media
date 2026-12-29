@@ -61,7 +61,7 @@ export function parseVideo(file: string, series = false): VideoName {
     [/\s-\s(\d{1,4})(?:v\d)?(?=\s|$|\[|\()/, false],
     [/^(\d{1,3})(?=$|[ ._-])/, false],
     // « Naruto 001 VF » : le dernier nombre avant les étiquettes, sauf « Film 10 » et « Evangelion.2.22 »
-    ...(series || dirSeason !== undefined ? [[/(?<!\b\d\.|\b(?:film|movie)[ ._-]+)(?<=\S[ ._-]+)(\d{2,4})(?=$|[ ._-])(?!.*[ ._-]\d{2,4}(?:$|[ ._-]))/i, false] as [RegExp, boolean]] : []),
+    ...(series || dirSeason !== undefined ? [[/(?<!\b\d\.|\b(?:film|movie)[ ._-]+)(?<=\S[ ._-]+)(\d{2,3}|1[0-8]\d\d)(?=$|[ ._-])(?!.*[ ._-]\d{2,4}(?:$|[ ._-]))/i, false] as [RegExp, boolean]] : []),
   ];
   for (const [i, [re, both]] of PATTERNS.entries()) {
     const m = (i === 6 ? s.replace(JUNK, "") : s).match(re);

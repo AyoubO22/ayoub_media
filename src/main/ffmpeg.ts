@@ -138,7 +138,8 @@ export function openStream(o: { sid: string; file: string; t: number; audio: num
       : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]), "-g", "60"];
   const args = ["-hide_banner", "-nostdin", "-loglevel", "error",
     // un cheveu après l'image clé, sinon ffmpeg part de la précédente : dans un .mkv, il recule de lui-même de 0,13 s
-    ...(o.t > 0 ? ["-ss", String(o.copy ? o.t + 0.14 : o.t)] : []),
+    // (« noaccurate » : le son converti part de la même image, pas de ce cheveu plus loin)
+    ...(o.t > 0 ? [...(o.copy ? ["-noaccurate_seek"] : []), "-ss", String(o.copy ? o.t + 0.14 : o.t)] : []),
     // « V » : la pochette d'un audiolivre n'est pas une vidéo, et empêcherait la lecture
     "-i", o.file, "-map", "0:V:0?", "-map", `0:a:${o.audio}?`, "-sn", "-dn", "-map_chapters", "-1",
     // recopié à côté d'une image convertie, le son partirait de l'image clé et décalerait tout

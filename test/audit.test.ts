@@ -99,6 +99,7 @@ test("noms de fichiers : années, épisodes sans tiret, dossiers sans titre", ()
   assert.deepEqual(v("/A/Mob Psycho 100 05 VOSTFR.mkv", true), ["Mob Psycho 100", undefined, undefined, 5]);
   assert.deepEqual(v("/A/Animes/Films/Evangelion.2.22.You.Can.mkv", true)[3], undefined);
   assert.deepEqual(v("/A/One Piece Film 10 Strong World.mkv", true)[3], undefined);
+  assert.deepEqual(v("/A/Space Battleship Yamato 2199.mkv", true)[3], undefined);
   assert.equal(v("/S/Demain nous appartient - Episode 1950.mkv")[3], 1950);
   assert.deepEqual(v("/F/Ocean's 11.mkv"), ["Ocean's 11", undefined, undefined, undefined]);
   assert.equal(titleDir("/L/Dune/CD1/01.mp3"), "Dune"); assert.equal(titleDir("/L/1984/01.mp3"), "1984");
