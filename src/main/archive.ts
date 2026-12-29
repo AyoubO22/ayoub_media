@@ -1,6 +1,6 @@
 // Mangas (.cbz, .cbr, dossier d'images) et informations contenues dans un .epub.
 import { createHash } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile, utimes } from "node:fs/promises";
 import path from "node:path";
 import yauzl from "yauzl";
 import { IMAGE_EXT, extOf } from "../shared/kinds.ts";
@@ -74,6 +74,7 @@ async function load(file: string, cacheDir: string): Promise<Comic> {
     for (const _ of files); // l'extraction se fait au fil de l'itération
     await rename(tmp, out);
   }
+  const now = new Date(); await utimes(out, now, now).catch(() => {}); // lue à l'instant : le ménage du cache la garde
   return folder(out);
 }
 
