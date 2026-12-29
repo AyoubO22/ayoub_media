@@ -34,9 +34,10 @@ await fiche("film", "dix", "Dix bits", [["dix.mkv", "dix.mkv"]]);
 await writeFile(d("data/settings.json"), JSON.stringify({ libraryDir: d("biblio"), theme: "dark", subLang: "fre" }));
 
 // ---------- la fausse télé ----------
+// backgroundThrottling : une vraie télé n'est jamais cachée par la fenêtre du Mac
 await writeFile(d("tele.cjs"), `const { app, BrowserWindow } = require("electron");
 app.setPath("userData", ${JSON.stringify(d("tele"))});
-app.whenReady().then(() => new BrowserWindow({ width: 1920, height: 1080, useContentSize: true, frame: false, webPreferences: { preload: ${JSON.stringify(d("faux.cjs"))}, contextIsolation: false, sandbox: false, autoplayPolicy: "no-user-gesture-required" } }).loadFile(${JSON.stringify(path.resolve("dist-tv/app/index.html"))}));`);
+app.whenReady().then(() => new BrowserWindow({ width: 1920, height: 1080, useContentSize: true, frame: false, webPreferences: { preload: ${JSON.stringify(d("faux.cjs"))}, contextIsolation: false, sandbox: false, backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required" } }).loadFile(${JSON.stringify(path.resolve("dist-tv/app/index.html"))}));`);
 await writeFile(d("faux.cjs"), `
 let v, state = "NONE", on = {}, seeking = false;
 const T = window.TV = { log: [], refuse: false, quit: false };
@@ -120,7 +121,7 @@ await step("fiche, puis lecture directe avec les bons sous-titres", async () => 
   await go("menu:anime"); await key("ok"); await go("grille:essai"); await key("ok");
   assert.equal(await at(), "regarder"); await shot("5-fiche");
   await key("b"); assert.equal(await at(), "ep:e1mkv"); await key("h", "ok");
-  await until("ça joue", async () => { const s = await vid(); return s.t > 1 && /film\.mkv$/.test(s.url) && s.w === 1280; });
+  await until("ça joue", async () => { const s = await vid(); if (s.t > 1 && /film\.mkv$/.test(s.url) && s.w === 1280) return s; throw new Error(JSON.stringify({ ...s, log: await tv.evaluate(() => TV.log), vue: await tv.evaluate(() => document.visibilityState) })); });
   await until("sous-titre français", async () => { const s = await vid(); return s.sub && Math.abs(Number(s.sub.match(/\d+/)[0]) - s.t) < 1.5; });
   await shot("6-lecteur");
 });
