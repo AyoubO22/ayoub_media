@@ -520,6 +520,7 @@ body:has(.player) .toasts { bottom: auto; top: 72px; }
 /* le statut d'une rangée, sur toute sa largeur */
 .group > .note { margin: 0; padding: 0 0 12px; color: var(--dim); }
 .group > .note.error { color: var(--bad); }
+.group > .note:first-child { padding-top: 12px; }
 .group > .note:empty { display: none; }
 .group { padding: 0 16px; border-radius: var(--r3); background: var(--raise); }
 .set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; }

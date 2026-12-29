@@ -21,6 +21,8 @@ import { readImport, STEAM_BACK, STEAM_SIGN_IN, steamIdOf, steamLibrary, type En
 import { scanChapter, scanChapters, scanPage, scanPages, searchScans, stopScans } from "./scans.ts";
 import { closeComics, comic, epubAudio, epubInfo, epubOverlay } from "./archive.ts";
 import { Sync } from "./sync.ts";
+import { OLD_NAME, takeOver } from "./ancien.ts";
+import { lock, macKeychain, SECRETS, unlock, Vault } from "./coffre.ts";
 import { Updater } from "./update.ts";
 import { Psn, SCHEME, statusOf, titleKey, type PsnGame } from "./psn.ts";
 import { askSignIn } from "./signin.ts";
@@ -39,7 +41,15 @@ import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSo
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
-if (process.env.AYOUB_MEDIA_DATA) app.setPath("userData", process.env.AYOUB_MEDIA_DATA);
+if (process.env.MILLEMEDIA_DATA) app.setPath("userData", process.env.MILLEMEDIA_DATA);
+else {
+  let trouble = "";
+  try {
+    if (takeOver(path.join(app.getPath("appData"), OLD_NAME), app.getPath("userData")) === "ouverte") trouble = `${OLD_NAME} est encore ouverte. Quitte-la, puis rouvre Millemedia : tes réglages et tes clés suivront.`;
+  } catch (e) { trouble = `Rien n'est perdu : rouvre l'app pour réessayer. (${(e as Error).message})`; }
+  // sans la reprise, l'app repartirait de réglages vides
+  if (trouble) { dialog.showErrorBox("Tes réglages ne sont pas encore repris", trouble); process.exit(0); }
+}
 if (!app.requestSingleInstanceLock()) app.quit();
 
 try {
@@ -55,28 +65,36 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const cacheDir = () => path.join(app.getPath("userData"), "cache");
 let settings: Settings;
+let vault: Vault, stuck: ReturnType<typeof unlock>["stuck"] = {};
 /** Les matières du système (barre latérale, menus) suivent le thème choisi dans l'app. */
 const dress = () => { nativeTheme.themeSource = settings.theme === "auto" ? "system" : settings.theme; };
 async function loadSettings() {
+  // les fiches restent où elles sont : les déplacer casserait les chemins qu'elles contiennent
+  const home = app.getPath("home"), old = path.join(home, OLD_NAME);
   const base: Settings = {
-    libraryDir: path.join(app.getPath("home"), "Ayoub Media"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", torrentioManifestUrl: TORRENTIO_MANIFEST, updateKey: "",
+    libraryDir: existsSync(old) ? old : path.join(home, "Millemedia"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", torrentioManifestUrl: TORRENTIO_MANIFEST, updateKey: "",
   };
-  let saved = {};
+  let saved: Partial<Settings> = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
     // réglages abîmés : on les met de côté au lieu de les perdre
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") await rename(settingsFile(), `${settingsFile()}.abime`).catch(() => {});
   }
-  settings = { ...base, ...saved };
+  vault = await Vault.open(process.platform === "darwin" ? macKeychain("Millemedia") : null);
+  const u = unlock(vault, saved);
+  stuck = u.stuck;
+  settings = { ...base, ...u.settings };
   dress();
+  if (u.plain && vault.safe) await saveSettings({}); // clés écrites en clair par une ancienne version
 }
 let saving: Promise<void> = Promise.resolve();
 async function saveSettings(patch: Partial<Settings>) {
   settings = { ...settings, ...patch };
+  for (const k of SECRETS) if (k in patch) delete stuck[k]; // remplacée ou effacée exprès
   dress();
   // l'un après l'autre : deux enregistrements simultanés se voleraient le fichier temporaire
   saving = saving.catch(() => {}).then(async () => {
     await mkdir(path.dirname(settingsFile()), { recursive: true });
-    await writeFile(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
+    await writeFile(`${settingsFile()}.tmp`, JSON.stringify(lock(vault, settings, stuck), null, 2), { mode: 0o600 });
     await rename(`${settingsFile()}.tmp`, settingsFile());
   });
   await saving;
@@ -164,7 +182,7 @@ async function filePath(itemId: string, fileId: string): Promise<string> {
 
 const updater = new Updater({
   dir: path.join(app.getPath("userData"), "maj"), version: app.getVersion(), exe: app.getPath("exe"), packaged: app.isPackaged,
-  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ, homes: process.env.AYOUB_MEDIA_APPS?.split(":"),
+  key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.MILLEMEDIA_MAJ, homes: process.env.MILLEMEDIA_APPS?.split(":"),
 });
 let reopen = false;
 let last = false;
@@ -355,7 +373,7 @@ async function importEntries(list: Entry[]) {
 }
 
 // ---------- PlayStation ----------
-const psn = new Psn(path.join(app.getPath("userData"), "playstation.json"), (s) => send("psn", s), process.env.AYOUB_MEDIA_PSN);
+const psn = new Psn(path.join(app.getPath("userData"), "playstation.json"), (s) => send("psn", s), process.env.MILLEMEDIA_PSN, () => vault);
 async function storePsn(games: PsnGame[], known: Set<string>) {
   const mine = [...lib.items.values()].filter((i) => i.kind === "jeu");
   const byPsn = new Map(mine.filter((i) => i.psnId).map((i) => [i.psnId!, i.id])), byTitle = new Map<string, string>();
@@ -413,6 +431,9 @@ const api = {
     if (patch.tvdbKey || patch.tvdbPin) void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
     return r;
   },
+  /** Les clés sont-elles bien chiffrées et lisibles ? Vide si tout va bien. */
+  keysTrouble: () => process.platform !== "darwin" || (vault.safe && !Object.keys(stuck).length) ? ""
+    : Object.keys(stuck).length ? "Le Trousseau du Mac n'a pas rendu tes clés. Rouvre l'app et accepte sa demande, ou colle-les à nouveau." : "Le Trousseau du Mac a refusé l'accès : tes clés sont enregistrées sans être chiffrées.",
   async tvdbCheck() { await tvdbCheck(settings); return true; },
   search: (kind: Kind, q: string) => search(kind, q, settings),
   zlibSearch: (q: string, language?: string): Promise<ZlibBook[]> => searchZlib(q, language),

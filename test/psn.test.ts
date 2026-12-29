@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isSealed, Vault } from "../src/main/coffre.ts";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -61,6 +62,11 @@ test("connexion, jeton renouvelé, session expirée, rien de secret pour l'inter
   assert.deepEqual([psn.state.name, psn.state.level, psn.state.games], ["essai", 312, 1]);
   assert.ok(!/t1|t2|r1/.test(JSON.stringify(psn.state)));
   assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // écrite en clair par une ancienne version, puis chiffrée dès la lecture
+  assert.match(await readFile(file, "utf8"), /"refresh":/);
+  let key: string | null = null;
+  const vault = await Vault.open({ read: async () => key, write: async (k) => { key = k; } });
+  for (let i = 0; i < 2; i++) { const again = new Psn(file, () => {}, "http://127.0.0.1:1", () => vault); await again.load(); assert.equal(again.state.name, "essai"); assert.ok(isSealed(await readFile(file, "utf8"))); }
   live = "autre"; dead = true;
   await assert.rejects(psn.sync(async () => 0), /expiré/);
   assert.match(psn.state.error!, /expiré/);
@@ -68,8 +74,8 @@ test("connexion, jeton renouvelé, session expirée, rien de secret pour l'inter
   assert.equal(psn.state.connected, false); assert.deepEqual(Object.keys(JSON.parse(await readFile(file, "utf8"))), ["known", "story"]);
 });
 test("numéro du compte Steam", () => {
-  assert.equal(steamIdOf(`https://ayoub-media.invalid/steam?openid.claimed_id=${encodeURIComponent("https://steamcommunity.com/openid/id/76561190000000001")}`), "76561190000000001");
-  assert.throws(() => steamIdOf("https://ayoub-media.invalid/steam?openid.mode=cancel"), /pas confirmé/);
+  assert.equal(steamIdOf(`https://millemedia.invalid/steam?openid.claimed_id=${encodeURIComponent("https://steamcommunity.com/openid/id/76561190000000001")}`), "76561190000000001");
+  assert.throws(() => steamIdOf("https://millemedia.invalid/steam?openid.mode=cancel"), /pas confirmé/);
 });
 test("TheTVDB : pages, titres français, numérotation différente", async () => {
   const k = { tvdbKey: "k", tvdbPin: "" }; let sent: any;

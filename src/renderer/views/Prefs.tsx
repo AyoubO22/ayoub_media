@@ -30,6 +30,8 @@ export function Prefs() {
   const [pane, setPane] = useStored<Pane>("reglages-volet", "general");
   const [kind, setKind] = useState<Kind>("jeu");
   const [busy, setBusy] = useState(false);
+  const [trouble, setTrouble] = useState("");
+  useEffect(() => { void api.keysTrouble().then(setTrouble, () => {}); }, [settings]);
   useEffect(() => {
     const f = () => setPane(JSON.parse(localStorage.getItem("reglages-volet") ?? '"general"') as Pane);
     window.addEventListener("volet", f);
@@ -48,6 +50,7 @@ export function Prefs() {
     <div className="page prefs">
       <Head n="Réglages" unit="" />
       <div className="volets" role="group" aria-label="Volets">{(Object.keys(PANES) as Pane[]).map((p) => { const [label, Icon] = PANES[p]; return <button key={p} aria-pressed={p === at} onClick={() => setPane(p)}><Icon size={20} strokeWidth={1.8} />{label}</button>; })}</div>
+      {trouble && <section><div className="group"><p role="status" className="note error">{trouble}</p></div></section>}
       {at === "general" && <>
         <section><div className="group">
           <Row title="Thème"><select aria-label="Thème" value={settings.theme} onChange={(e) => void save({ theme: e.target.value as Settings["theme"] })}><option value="auto">Comme le Mac</option><option value="dark">Sombre</option><option value="light">Clair</option></select></Row>
@@ -128,13 +131,13 @@ export function Prefs() {
         </section>
         <section>
           <h2>Mises à jour</h2>
-          <div className="group"><Row title="Clé GitHub" help={<>L'app installe les nouvelles versions quand tu la quittes. Pour créer la clé : « Only select repositories », puis ayoub_media, et « Contents » en « Read-only ».</>}>{key("updateKey", "Clé GitHub", "github_pat_…")}</Row>
-          <p role="status" className={update?.step === "erreur" ? "note error" : "note"}>{update && updateText(update, Boolean(settings.updateKey))}</p>
+          <div className="group">{(update?.step === "cle" || settings.updateKey) && <Row title="Clé GitHub" help={<>Utile seulement si le dépôt de l'app est privé. Pour créer la clé : « Only select repositories », puis ayoub_media, et « Contents » en « Read-only ».</>}>{key("updateKey", "Clé GitHub", "github_pat_…")}</Row>}
+          <p role="status" className={update?.step === "erreur" ? "note error" : "note"}>{update && updateText(update)}</p>
           <div className="foot">
             {update?.step === "prete" ? <button className="primary" onClick={() => void run(api.updateNow())}>Redémarrer et installer</button>
               : update?.misplaced ? <button className="primary" onClick={() => void run(api.updateSettle())}>Réparer et rouvrir</button>
-              : <button disabled={!settings.updateKey || !update || ["cherche", "telecharge", "impossible"].includes(update.step)} onClick={() => void run(api.updateCheck())}>Chercher maintenant</button>}
-            {!settings.updateKey && site("https://github.com/settings/personal-access-tokens/new?name=Mises+a+jour+Mac&expires_in=366&contents=read", "Créer la clé sur GitHub")}
+              : <button disabled={!update || ["cherche", "telecharge", "impossible"].includes(update.step)} onClick={() => void run(api.updateCheck())}>Chercher maintenant</button>}
+            {update?.step === "cle" && !settings.updateKey && site("https://github.com/settings/personal-access-tokens/new?name=Mises+a+jour+Mac&expires_in=366&contents=read", "Créer la clé sur GitHub")}
           </div></div>
         </section>
         <Credits />
@@ -194,12 +197,12 @@ function Credits() {
     </details>
   );
 }
-const updateText = (u: UpdateState, key: boolean) => {
+const updateText = (u: UpdateState) => {
   const mine = `Version ${u.current}`;
   if (u.step === "prete") return u.message ?? `Version ${u.version} prête. Elle s'installera quand tu quitteras l'app.`;
   if (u.step === "telecharge") return `Téléchargement de la version ${u.version} : ${u.pct ?? 0} %`;
   if (u.step === "cherche") return "Recherche…";
   if (u.step === "ajour") return `${mine}, à jour.`;
   if (u.message) return u.message;
-  return key ? mine : `${mine}. Mises à jour en attente de la clé.`;
+  return u.step === "cle" ? `${mine}. Le dépôt de l'app est privé : il faut une clé pour les mises à jour.` : mine;
 };

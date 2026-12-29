@@ -1,4 +1,4 @@
-# Ayoub Media
+# Millemedia
 
 Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, avec tes notes, tes avis et des lecteurs intégrés.
 
@@ -16,18 +16,18 @@ Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, ave
 - **Recherche Z-Library** : cherche des EPUB et ouvre le livre choisi dans le lecteur intégré. Nécessite `brew install heartleo/tap/zlib-cli` puis `zlib login` dans Terminal.
 - **Mangas** : PDF, CBZ, CBR ou dossier d'images, comme un livre ouvert sur deux pages, page par page ou en défilement, de droite à gauche si besoin, avec aperçu en tirant le curseur et vue de toutes les pages.
 - **Mac** : fichiers à lâcher depuis le Finder, menu du clic droit, séries avec un nouvel épisode sur l'icône du Dock.
-- **PlayStation** : connexion sur la page de Sony, puis tous les jeux joués avec le temps de jeu, les trophées et les platines, remis à jour toutes les 6 heures. Les jetons de connexion restent sur le Mac (`playstation.json`, lisible par ton seul compte).
+- **PlayStation** : connexion sur la page de Sony, puis tous les jeux joués avec le temps de jeu, les trophées et les platines, remis à jour toutes les 6 heures. Les jetons de connexion restent sur le Mac, chiffrés.
 - **Imports** : Goodreads, Letterboxd, MyAnimeList, Steam, CSV.
 
 Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix…) ne s'ouvrent pas. Les sous-titres en images (PGS, VobSub) demandent une autre app, comme IINA ou VLC, qu'on peut ouvrir depuis la fiche.
 
 ## Installer
 
-Sur GitHub, onglet **Actions**, ouvre la dernière exécution « App Mac » réussie et télécharge `Ayoub-Media-puce-Apple` (Mac M1 et suivants) ou `Ayoub-Media-Intel`. Ouvre le `.dmg` et glisse l'app dans Applications.
+Depuis la page **Releases**, télécharge `Millemedia-puce-Apple.dmg` (Mac M1 et suivants) ou `Millemedia-Intel.dmg`. Ouvre-le et glisse l'app dans Applications.
 
 L'app n'est pas signée par un compte développeur Apple payant : au premier lancement, macOS la bloque. Va dans Réglages Système → Confidentialité et sécurité, puis « Ouvrir quand même ».
 
-Ensuite, l'app se met à jour toute seule : dans Réglages → Mises à jour, colle une clé GitHub limitée à ce dépôt, avec le seul droit « Contents : Read-only ». Chaque envoi sur `main` dont tous les essais réussissent publie une release ; l'app prend la dernière, vérifie son empreinte et l'installe quand tu la quittes.
+Ensuite, l'app se met à jour toute seule. Chaque envoi sur `main` dont tous les essais réussissent publie une release ; l'app prend la dernière, vérifie son empreinte et l'installe quand tu la quittes.
 
 Ou depuis le code, avec Node 22.18 ou plus récent :
 
@@ -39,7 +39,7 @@ npm run dist     # fabriquer le .dmg dans release/
 
 ## Tes données
 
-Une fiche par fichier markdown, dans `~/Ayoub Media` (modifiable dans les Réglages) :
+Une fiche par fichier markdown, dans `~/Millemedia` (modifiable dans les Réglages) :
 
 ```
 items/film/dune.md      en-tête (titre, note, dates, fichiers…) puis ton avis
@@ -47,10 +47,14 @@ covers/dune-xxxx.jpg
 sync/…json              calage texte et voix des livres analysés
 ```
 
-Les annotations faites dans le livre en 3D restent dans les données de l'app, dans le même dossier que les réglages.
+Les réglages sont à part, dans `~/Library/Application Support/Millemedia/settings.json`. Tes clés et ta connexion PlayStation y sont chiffrées ; la clé de chiffrement est dans le Trousseau du Mac. L'app n'envoie aucune statistique : elle ne contacte que les services que tu utilises.
 
-Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Ayoub Media/settings.json`.
+Si tu avais « Ayoub Media », l'ancien nom de l'app, installe Millemedia à la main une première fois : l'ancienne app ne la trouve pas toute seule. Ses réglages sont repris au premier lancement et tes fiches restent dans `~/Ayoub Media`.
 
 ## Développer
 
-`npm run typecheck`, `npm test`, et `npm run e2e` (essai complet dans l'app, demande Playwright). Code repris d'autres projets : voir [THIRD_PARTY.md](THIRD_PARTY.md).
+`npm run typecheck`, `npm test`, et `npm run e2e` (essai complet dans l'app, demande Playwright).
+
+## Licence
+
+[MIT](LICENSE). Code repris d'autres projets : [THIRD_PARTY.md](THIRD_PARTY.md). La lecture des torrents doit une correction à [yaibnmo](https://github.com/yaibnmo).

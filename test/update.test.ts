@@ -14,17 +14,18 @@ const run = (n: number, more = {}) => ({ id: n * 10, run_number: n, conclusion: 
 
 test("mise à jour : choix de la version, clé jamais envoyée ailleurs, empreinte", async () => {
   const leaks: unknown[] = [];
-  let releases: unknown[] | null = null;
+  let releases: unknown[] | null = null, open = false; // open : dépôt public
   const other = createServer((q, r) => { leaks.push(q.headers.authorization); r.end(data); });
   await new Promise<void>((ok) => other.listen(0, "127.0.0.1", ok));
   const there = `http://127.0.0.1:${(other.address() as any).port}/f`;
   const srv = createServer((q, r) => {
-    if (q.headers.authorization !== "Bearer bonne") { r.writeHead(401).end("{}"); return; }
+    if (!q.headers.authorization && !open) { r.writeHead(404).end("{}"); return; }
+    if (q.headers.authorization && q.headers.authorization !== "Bearer bonne") { r.writeHead(401).end("{}"); return; }
     if (q.url!.endsWith("/zip")) { r.writeHead(302, { location: there }).end(); return; }
     if (q.url!.includes("/releases/assets/")) { assert.equal(q.headers.accept, "application/octet-stream"); r.writeHead(302, { location: there }).end(); return; }
     if (q.url!.includes("/releases")) { if (releases) r.end(JSON.stringify(releases)); else r.writeHead(403).end("{}"); return; }
     const m = q.url!.match(/runs\/(\d+)\/artifacts/);
-    r.end(JSON.stringify(m ? { artifacts: m[1] === "130" ? [{ id: 7, name: "Ayoub-Media-puce-Apple", expired: true, digest: `sha256:${sha}` }] : ["Ayoub-Media-Intel", "Ayoub-Media-puce-Apple"].map((name, i) => ({ id: i, name, expired: false, digest: `sha256:${sha}`, size_in_bytes: data.length })) }
+    r.end(JSON.stringify(m ? { artifacts: m[1] === "130" ? [{ id: 7, name: "Millemedia-puce-Apple", expired: true, digest: `sha256:${sha}` }] : ["Millemedia-Intel", "Millemedia-puce-Apple"].map((name, i) => ({ id: i, name, expired: false, digest: `sha256:${sha}`, size_in_bytes: data.length })) }
       : { workflow_runs: [run(9), run(12), run(11), run(13), run(20, { head_repository: { id: 2 } }), run(21, { conclusion: "failure" })] }));
   });
   await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
@@ -38,7 +39,7 @@ test("mise à jour : choix de la version, clé jamais envoyée ailleurs, emprein
     await download(o, "bonne", f, () => {});
     assert.deepEqual(await readFile(f), data);
     assert.deepEqual(leaks, [undefined]);
-    const rel = (n: number, more = {}, serie = 1) => ({ tag_name: `v${serie}.0.${n}`, assets: [{ id: n, name: "Ayoub-Media-puce-Apple.dmg", state: "uploaded", digest: `sha256:${sha}`, size: data.length }], ...more });
+    const rel = (n: number, more = {}, serie = 1) => ({ tag_name: `v${serie}.0.${n}`, assets: [{ id: n, name: "Millemedia-puce-Apple.dmg", state: "uploaded", digest: `sha256:${sha}`, size: data.length }], ...more });
     releases = [rel(9), rel(30), rel(28), rel(31, { draft: true }), rel(32, { assets: [] }), rel(33, { prerelease: true })];
     const p = (await findUpdate("bonne", 10, "arm64", base))!;
     assert.deepEqual([p.version, p.dmg], ["1.0.30", true]);
@@ -48,8 +49,14 @@ test("mise à jour : choix de la version, clé jamais envoyée ailleurs, emprein
     assert.equal(await findUpdate("bonne", 34, "arm64", base), null);
     releases = []; assert.equal((await findUpdate("bonne", 10, "arm64", base))!.n, 12);
     await assert.rejects(download({ ...o, sha256: "0".repeat(64) }, "bonne", f, () => {}), /abîmé/);
+    // dépôt privé : la clé est demandée ; dépôt public : pas besoin de clé, et une clé périmée ne bloque rien
+    releases = [rel(40, {}, 2)];
+    await assert.rejects(findUpdate("", 10, "arm64", base), /accès/);
+    open = true;
+    for (const k of ["", "fausse"]) { const q = (await findUpdate(k, 10, "arm64", base))!; assert.equal(q.n, 40); await download(q, k, f, () => {}); assert.deepEqual(await readFile(f), data); }
+    releases = []; assert.equal(await findUpdate("", 10, "arm64", base), null);
   } finally { srv.close(); other.close(); }
-  assert.equal(buildNumber("1.0.42"), 42); assert.equal(buildNumber("2.0.43"), 43); assert.equal(buildNumber("0.1.0"), 0); assert.equal(buildNumber("2.0.0"), 0);
+  assert.equal(buildNumber("1.0.42"), 42); assert.equal(buildNumber("2.0.43"), 43); assert.equal(buildNumber("2.1.7"), 7); assert.equal(buildNumber("0.1.0"), 0); assert.equal(buildNumber("2.0.0"), 0);
 });
 
 test("mise à jour : échange après la fermeture, ancienne version remise en cas de problème", async () => {

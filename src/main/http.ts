@@ -34,7 +34,7 @@ export async function request(url: string, init: RequestInit = {}): Promise<Resp
   let res: Response;
   const host = new URL(url).hostname;
   try {
-    res = await doFetch(url, { ...init, signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "AyoubMedia/0.1", ...(init.headers as object) } });
+    res = await doFetch(url, { ...init, signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Millemedia/0.1", ...(init.headers as object) } });
   } catch { throw new Error(`Pas de réponse de ${host}. Vérifie ta connexion.`); }
   if (res.status === 401 || res.status === 403) throw new Error(`${host} refuse l'accès : vérifie la clé dans les Réglages.`);
   if (res.status === 429) throw new Error(`${host} demande de patienter un peu.`);

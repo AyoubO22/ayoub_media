@@ -4,6 +4,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PsnState, Status, Trophies } from "../shared/types.ts";
+import { isSealed, type Vault } from "./coffre.ts";
 
 const CLIENT = "09515159-7237-4370-9b40-3806e67c0891";
 const BASIC = "MDk1MTUxNTktNzIzNy00MzcwLTliNDAtMzgwNmU2N2MwODkxOnVjUGprYTV0bnRCMktxc1A=";
@@ -81,10 +82,11 @@ export class Psn {
   private auth: string;
   private base: string;
   private changed: (s: PsnState) => void;
+  private vault?: () => Vault;
   private refreshing: Promise<void> | null = null;
   /** `test` remplace les serveurs de Sony pendant les essais. */
-  constructor(file: string, changed: (s: PsnState) => void, test?: string) {
-    this.file = file; this.changed = changed;
+  constructor(file: string, changed: (s: PsnState) => void, test?: string, vault?: () => Vault) {
+    this.file = file; this.changed = changed; this.vault = vault;
     this.auth = test ? `${test}/oauth` : "https://ca.account.sony.com/api/authz/v3/oauth";
     this.base = test ? `${test}/api` : "https://m.np.playstation.com/api";
   }
@@ -94,10 +96,18 @@ export class Psn {
     return { connected: Boolean(s), busy: this.busy, error: this.error || undefined, name: s?.name, level: s?.level, trophies: s?.trophies, games: s?.games, last: s?.last };
   }
   private tell() { this.changed(this.state); }
-  async load() { try { const d = JSON.parse(await readFile(this.file, "utf8")); if (d?.refresh) this.saved = d; else this.past = d; } catch { this.saved = null; } this.tell(); }
+  async load() {
+    const raw = await readFile(this.file, "utf8").catch(() => ""), vault = this.vault?.();
+    const text = vault ? vault.unseal("playstation", raw) : raw;
+    try { const d = JSON.parse(text ?? "null"); if (d?.refresh) this.saved = d; else this.past = d; } catch { this.saved = null; }
+    if (text === null) this.error = "Le Trousseau du Mac n'a pas rendu ta connexion. Rouvre l'app, ou reconnecte-toi.";
+    else if (this.saved && vault?.safe && !isSealed(raw)) await this.keep(); // écrite en clair par une ancienne version
+    this.tell();
+  }
   private async keep() {
     await mkdir(path.dirname(this.file), { recursive: true });
-    await writeFile(`${this.file}.tmp`, JSON.stringify(this.saved), { mode: 0o600 });
+    const text = JSON.stringify(this.saved);
+    await writeFile(`${this.file}.tmp`, this.vault?.().seal("playstation", text) ?? text, { mode: 0o600 });
     await rename(`${this.file}.tmp`, this.file);
   }
   get signInUrl() { return `${this.auth}/authorize?${new URLSearchParams({ access_type: "offline", client_id: CLIENT, redirect_uri: `${SCHEME}://redirect`, response_type: "code", scope: SCOPE })}`; }

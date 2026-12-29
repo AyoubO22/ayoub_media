@@ -10,7 +10,7 @@ import { fakeHearing, makeAudiobook, makeOverlay } from "./audiobook.mjs";
 const require = createRequire(import.meta.url);
 const { _electron } = require("playwright");
 
-const tmp = await mkdtemp(path.join(os.tmpdir(), "ayoub-e2e-"));
+const tmp = await mkdtemp(path.join(os.tmpdir(), "millemedia-e2e-"));
 const shots = process.env.SHOTS;
 const disk = path.join(tmp, "Disque");
 if (process.env.PART !== "voix") await makeDisk(disk);
@@ -51,7 +51,7 @@ await mkdir(bin);
 await writeFile(path.join(bin, "ani-cli"), `#!/bin/sh\nprintf 'All links:\\n1080 >${flux}/flux.mp4\\nSelected link:\\n${flux}/flux.mp4\\nAudio:\\n\\nSubtitles:\\n${flux}/en.vtt\\n'\n`, { mode: 0o755 });
 
 const launch = async () => {
-  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, AYOUB_MEDIA_DATA: path.join(tmp, "data"), AYOUB_MEDIA_SCANS: flux, AYOUB_MEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
+  const app = await _electron.launch({ executablePath: process.env.APP_BIN || require("electron"), args: [...(process.env.APP_BIN ? [] : ["."]), ...(process.platform === "linux" ? ["--no-sandbox", ] : [])], env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, MILLEMEDIA_DATA: path.join(tmp, "data"), MILLEMEDIA_SCANS: flux, MILLEMEDIA_PSN: `http://127.0.0.1:${sonyServer.address().port}` } });
   app.process().stderr.on("data", (d) => { if (/\[(ffmpeg|lecture|pochette|voix|torrent)\]/.test(d)) console.log("  app:", String(d).trim()); });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -802,10 +802,15 @@ try {
     await until("analyse finie", async () => !(await page.getByText(/^\d+ fichiers…$/).count()));
   });
   await step("redémarrage", async () => {
-    const before = await items();
+    const before = await items(), secret = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.settings.igdbSecret));
+    await page.evaluate(() => window.bridge.call("setSettings", [{ igdbSecret: "cle-tres-secrete" }]));
     await app.close();
     ({ app, page } = await launch());
     await page.locator(".side").waitFor();
+    // sur Mac, la clé est chiffrée dans le fichier et relue grâce au Trousseau
+    assert.equal(await secret(), "cle-tres-secrete");
+    if (process.platform === "darwin") { assert.ok(!(await readFile(path.join(tmp, "data/settings.json"), "utf8")).includes("cle-tres-secrete")); assert.equal(await page.evaluate(() => window.bridge.call("keysTrouble", []).then((r) => r.ok)), ""); }
+    await page.evaluate(() => window.bridge.call("setSettings", [{ igdbSecret: "" }])); assert.equal(await secret(), "");
     const clean = (l) => JSON.parse(JSON.stringify(l.sort((a, b) => a.id.localeCompare(b.id)))); // sans les champs vides
     assert.deepEqual(clean(await items()), clean(before));
     assert.equal((await readdir(path.join(tmp, "biblio/items/film"))).filter((n) => n.endsWith(".tmp")).length, 0);
