@@ -77,6 +77,8 @@ export class Releases {
   private again = false;
   private forced = new Set<string>();
   private misses = new Map<string, number>();
+  /** Une clé vient de changer : ce qui a échoué mérite un nouvel essai. */
+  forget() { this.misses.clear(); }
   private o: { file: string; items(): Iterable<Item>; /** faux si la bibliothèque n'est pas lisible */ ready?(): boolean; settings(): Settings; send(s: Schedules): void; notify(title: string, body: string, item: string): void };
   constructor(o: Releases["o"]) { this.o = o; }
 

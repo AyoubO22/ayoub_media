@@ -26,7 +26,9 @@ test("cache : les plus récents d'abord, jamais au-delà de la limite, jamais ce
   }
   await trim(dir, 2_200_000);
   assert.deepEqual((await readdir(dir)).sort(), ["moyen", "neuf"]);
-  await trim(dir, 0, new Set(["moyen"]));
+  await trim(dir, 0, () => null); // un torrent s'ouvre : on ne sait pas encore lequel
+  assert.equal((await readdir(dir)).length, 2);
+  await trim(dir, 0, () => new Set(["moyen"]));
   assert.deepEqual(await readdir(dir), ["moyen"]);
   await trim(path.join(dir, "absent"), 0); // pas encore de cache : rien à faire
 });
@@ -39,7 +41,7 @@ class Fake {
   add(magnet: string, options: Record<string, unknown>) {
     const on: Record<string, ((...a: any[]) => void)[]> = {}, emit = (n: string) => on[n]?.forEach((f) => f());
     const file = (name: string, length: number) => ({ name, length, path: `Pack/${name}`, picked: false, select() { this.picked = true; }, deselect() { this.picked = false; } });
-    const torrent = { ready: false, options, magnet, files: [file("e1.mkv", 5), file("e2.mkv", 9), file("lisez.txt", 99)], gone: false, on(n: string, f: () => void) { (on[n] ??= []).push(f); return this; }, destroy(cb?: () => void) { this.gone = true; emit("close"); cb?.(); } };
+    const torrent = { ready: false, bitfield: { buffer: new Uint8Array([7]) }, options, magnet, files: [file("e1.mkv", 5), file("e2.mkv", 9), file("lisez.txt", 99)], gone: false, on(n: string, f: () => void) { (on[n] ??= []).push(f); return this; }, destroy(cb?: () => void) { this.gone = true; emit("close"); cb?.(); } };
     if (magnet.includes("b0")) setTimeout(() => { torrent.ready = true; emit("ready"); }, 5);
     Fake.all.push(torrent);
     return torrent;
@@ -53,13 +55,15 @@ test("torrent : un seul fichier téléchargé, un seul torrent par pack, un éch
   const b = await engine.open("2", good); // sans numéro : la plus grosse vidéo
   assert.equal(b.file.name, "e2.mkv"); assert.equal(Fake.all.length, 1);
   assert.deepEqual(Fake.all[0].files.map((f: any) => f.picked), [false, true, false]);
-  assert.deepEqual([...engine.busy], ["Pack"]);
+  assert.deepEqual([...engine.busy!], ["Pack"]);
   for (let i = 0; i < 2; i++) await assert.rejects(engine.open("3", { infoHash: "c1".repeat(20) }), /trop longtemps/);
   assert.equal(Fake.all.length, 3); assert.ok(Fake.all.every((x) => x.gone)); // un autre torrent remplace le premier
   const late = engine.open("4", { infoHash: "d1".repeat(20) });
   await engine.stop();
   await assert.rejects(late, /arrêtée/);
-  assert.equal(engine.busy.size, 0);
+  assert.equal(engine.busy!.size, 0);
+  await engine.open("1", good); // rouvert : ce qui est déjà vérifié ne l'est pas deux fois
+  assert.deepEqual(Fake.all.at(-1).options.bitfield, new Uint8Array([7]));
 });
 
 test("épisodes : une bibliothèque introuvable n'efface aucun calendrier", async (t) => {

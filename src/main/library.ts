@@ -143,7 +143,7 @@ export class Library {
     }
     this.items.set(id, item);
     await this.write(item);
-    if (item.kind !== before.kind) { await this.queue.get(this.fileOf(before))?.catch(() => {}); await rm(this.fileOf(before), { force: true }); }
+    if (item.kind !== before.kind) { await this.queue.get(this.fileOf(before))?.catch(() => {}); const cur = this.items.get(id); if (!cur || this.fileOf(cur) !== this.fileOf(before)) await rm(this.fileOf(before), { force: true }); }
     this.onChange({ items: [item] });
     return item;
   }

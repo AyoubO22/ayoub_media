@@ -13,6 +13,8 @@ export interface TorrentSession {
 export class TorrentEngine {
   private readonly client: WebTorrent;
   private readonly torrents = new Map<string, Torrent>();
+  /** Morceaux déjà vérifiés : rouvrir un film de 6 Go ne le relit pas en entier. */
+  private readonly have = new Map<string, Uint8Array>();
   /** jeton de lecture → ouverture en cours ou faite */
   private readonly jobs = new Map<string, { hash: string; session: Promise<TorrentSession> }>();
   private readonly wait: number;
@@ -66,7 +68,7 @@ export class TorrentEngine {
     const trackers = sources.map((s) => s.replace(/^tracker:/i, "")).filter((s) => /^(udp|https?|wss?):\/\//i.test(s));
     const magnet = [`magnet:?xt=urn:btih:${hash}`, ...trackers.map((s) => `tr=${encodeURIComponent(s)}`)].join("&");
     // « deselect » : sinon webtorrent télécharge tout le torrent, toute la saison pour un seul épisode
-    const torrent = this.client.add(magnet, { ...(path ? { path } : {}), deselect: true });
+    const torrent = this.client.add(magnet, { ...(path ? { path } : {}), deselect: true, bitfield: this.have.get(hash) });
     this.torrents.set(hash, torrent);
     // arrêté par nous ou par une erreur (disque plein) : la prochaine lecture repart d'un torrent neuf
     torrent.on("close", () => {
@@ -79,12 +81,13 @@ export class TorrentEngine {
   private drop(hash: string): Promise<void> {
     const torrent = this.torrents.get(hash);
     this.torrents.delete(hash);
+    if (torrent?.ready && torrent.bitfield) this.have.set(hash, torrent.bitfield.buffer);
     for (const [token, job] of this.jobs) if (job.hash === hash) this.jobs.delete(token);
     return new Promise((resolve) => { if (torrent) torrent.destroy(() => resolve()); else resolve(); });
   }
 
-  /** Dossiers ou fichiers du cache en cours d'utilisation. */
-  get busy(): Set<string> { return new Set([...this.torrents.values()].flatMap((t) => t.files.map((f) => f.path.split(/[\\/]/)[0]))); }
+  /** Dossiers en cours de lecture ; `null` tant qu'un torrent qui s'ouvre n'a pas donné ses noms. */
+  get busy(): Set<string> | null { return [...this.torrents.values()].some((t) => !t.files?.length) ? null : new Set([...this.torrents.values()].flatMap((t) => t.files.map((f) => f.path.split(/[\\/]/)[0]))); }
 
   /** Lecteur fermé : plus rien ne se télécharge ; ce qui est déjà là reste dans le cache. */
   async stop() { await Promise.all([...this.torrents.keys()].map((h) => this.drop(h))); }

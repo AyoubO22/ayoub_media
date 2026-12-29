@@ -7,6 +7,7 @@ declare module "webtorrent" {
   }
   export interface Torrent {
     ready: boolean;
+    bitfield?: { buffer: Uint8Array };
     files: TorrentFile[];
     on(event: string, listener: (...args: any[]) => void): this;
     destroy(callback?: (error?: Error) => void): void;

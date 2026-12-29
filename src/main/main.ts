@@ -105,7 +105,7 @@ async function openTorrent(token: string) {
 }
 /** Les vidéos déjà reçues servent à reprendre plus tard, dans cette limite. */
 const TORRENTS_MAX = 10e9, COMICS_MAX = 5e9;
-const trimTorrents = () => trim(torrentsDir(), TORRENTS_MAX, torrentEngine?.busy);
+const trimTorrents = () => trim(torrentsDir(), TORRENTS_MAX, () => (torrentEngine ? torrentEngine.busy : new Set()));
 const torrentErrors = new Map<string, string>();
 let castTurn = 0, onTv = false;
 function recordTorrentError(token: string, error: unknown) {
@@ -409,6 +409,7 @@ const api = {
   init: () => ({ episodes: releases.all, items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
   async setSettings(patch: Partial<Settings>) {
     const r = await saveSettings(patch);
+    if (patch.tvdbKey || patch.tvdbPin) releases.forget();
     if (patch.tvdbKey || patch.tvdbPin) void releases.check().catch((e) => console.error("[épisodes]", (e as Error).message));
     return r;
   },
