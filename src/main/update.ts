@@ -16,12 +16,24 @@ const REPO = "https://api.github.com/repos/ayoubo22/ayoub_media";
 const APP = "Millemedia.app", ID = "com.ayoubo22.millemedia";
 export interface Offer { n: number; version: string; url: string; sha256: string; size: number; /** une release donne le .dmg, une fabrication un .zip qui le contient */ dmg?: boolean }
 
-/** Les versions sont « 2.0.N » (« 1.0.N » avant), N étant le numéro de fabrication sur GitHub : lui seul dit laquelle est la plus récente. */
-export const buildNumber = (v: string) => Number(v.match(/^[1-9]\d*\.0\.(\d+)$/)?.[1] ?? 0);
+/** Les versions sont « 2.1.N », N étant le numéro de fabrication sur GitHub : lui seul dit laquelle est la plus récente. */
+export const buildNumber = (v: string) => Number(v.match(/^[1-9]\d*\.\d+\.(\d+)$/)?.[1] ?? 0);
 
 class NoAccess extends Error {}
+/** Un dépôt public se lit sans clé : une clé périmée ne doit pas bloquer les mises à jour. */
+async function github(url: string, key: string, accept: string, redirect: RequestRedirect = "follow") {
+  const go = (k: string) => fetch(url, { redirect, headers: { ...(k && { authorization: `Bearer ${k}` }), accept, "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  const r = await go(key);
+  if (!key || r.status !== 401) return r;
+  await r.body?.cancel();
+  const free = await go("");
+  if (free.status < 400) return free;
+  await free.body?.cancel();
+  return new Response(null, { status: 401 });
+}
 async function ask(url: string, key: string) {
-  const r = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: "application/vnd.github+json", "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  const r = await github(url, key, "application/vnd.github+json");
+  if (r.status === 429 || (r.status === 403 && r.headers.get("x-ratelimit-remaining") === "0")) throw new Error("GitHub demande d'attendre un peu. Nouvel essai plus tard.");
   if (r.status === 401) throw new Error("GitHub refuse la clé : elle est fausse ou périmée. Crée-en une nouvelle.");
   if (r.status === 403 || r.status === 404) throw new NoAccess("La clé ne donne pas accès aux versions de l'app. Vérifie le dépôt choisi et le droit « Contents ».");
   if (!r.ok) throw new Error(`GitHub a répondu ${r.status}. Nouvel essai plus tard.`);
@@ -31,10 +43,11 @@ const SHA = /^sha256:[0-9a-f]{64}$/;
 /** La release la plus récente, si elle est plus récente que `mine`. Une ancienne clé, sans le droit de lire les releases, passe par les fabrications. */
 export async function findUpdate(key: string, mine: number, arch: string, base = REPO): Promise<Offer | null> {
   let all: any[] = [];
-  try { all = await ask(`${base}/releases?per_page=20`, key); } catch (e) { if (!(e instanceof NoAccess)) throw e; }
+  let hidden: NoAccess | null = null;
+  try { all = await ask(`${base}/releases?per_page=20`, key); } catch (e) { if (!(e instanceof NoAccess)) throw e; hidden = e; }
   const name = `${arch === "arm64" ? "Millemedia-puce-Apple" : "Millemedia-Intel"}.dmg`;
   const list = all.filter((r) => !r.draft && !r.prerelease).map((r) => ({ version: String(r.tag_name).replace(/^v/, ""), assets: r.assets as any[] })).map((r) => ({ ...r, n: buildNumber(r.version) })).filter((r) => r.n).sort((a, b) => b.n - a.n);
-  if (!list.length) return fromRuns(key, mine, arch, base);
+  if (!list.length) { if (key) return fromRuns(key, mine, arch, base); if (hidden) throw hidden; return null; }
   for (const r of list) {
     if (r.n <= mine) break;
     const a = r.assets.find((x) => x.name === name && x.state === "uploaded" && SHA.test(x.digest ?? ""));
@@ -51,13 +64,13 @@ async function fromRuns(key: string, mine: number, arch: string, base: string): 
   for (const r of own) {
     const { artifacts } = await ask(`${base}/actions/runs/${r.id}/artifacts?per_page=30`, key);
     const a = artifacts.find((x: any) => x.name === name && !x.expired && SHA.test(x.digest ?? ""));
-    if (a) return { n: r.run_number, version: `2.0.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
+    if (a) return { n: r.run_number, version: `2.1.${r.run_number}`, url: `${base}/actions/artifacts/${a.id}/zip`, sha256: a.digest.slice(7), size: a.size_in_bytes };
   }
   return null;
 }
 /** Télécharge et compare l'empreinte. GitHub renvoie vers un autre serveur, qui ne doit pas recevoir la clé. */
 export async function download(o: Offer, key: string, file: string, progress: (part: number) => void) {
-  const first = await fetch(o.url, { redirect: "manual", headers: { authorization: `Bearer ${key}`, ...(o.dmg ? { accept: "application/octet-stream" } : {}), "user-agent": "app-mac" }, signal: AbortSignal.timeout(30_000) });
+  const first = await github(o.url, key, o.dmg ? "application/octet-stream" : "*/*", "manual");
   await first.body?.cancel();
   const to = first.headers.get("location");
   if (!to) throw new Error(`Téléchargement refusé par GitHub (${first.status}).`);
@@ -109,7 +122,6 @@ export class Updater {
   async check() {
     if (this.busy || this.state.step === "impossible") return this.state;
     const key = this.o.key();
-    if (!key) { if (!this.ready) this.set({ step: "cle" }); return this.state; }
     if (this.misplaced) { this.set({ step: "erreur", misplaced: true, message: "L'app tourne depuis une copie temporaire (l'image disque, ou une copie faite par macOS), où elle ne peut pas se mettre à jour." }); return this.state; }
     this.busy = true;
     let work = "";
@@ -130,6 +142,7 @@ export class Updater {
       if (old) await wipe(path.join(this.o.dir, old));
       this.set({ step: "prete", version });
     } catch (e) {
+      if (e instanceof NoAccess && !key) { this.set(this.ready ? { step: "prete", version: this.ready } : { step: "cle" }); return this.state; } // dépôt privé
       const offline = e instanceof TypeError || (e as Error).name === "TimeoutError";
       const message = offline ? "GitHub ne répond pas. Nouvel essai plus tard." : (e as Error).message;
       console.error("[maj]", message);

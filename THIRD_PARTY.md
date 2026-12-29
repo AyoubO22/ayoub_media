@@ -4,6 +4,7 @@
 - `src/main/importers.ts` et une partie de `src/main/catalogs.ts` : adaptés de https://github.com/brockbenton/ownshelf (licence MIT ci-dessous).
 - L'app embarque whisper.cpp (licence MIT, © The ggml authors) via `@fugood/node-whisper-*` (licence MIT, © mybigday). Le modèle `ggml-base` (OpenAI Whisper, licence MIT) est téléchargé depuis huggingface.co/ggerganov/whisper.cpp.
 - L'app embarque ffmpeg (GPL) via le paquet npm `ffmpeg-static`.
+- La lecture des torrents passe par WebTorrent (licence MIT, https://github.com/webtorrent/webtorrent), qui embarque `node-datachannel` (licence MPL 2.0, https://github.com/murat-dogan/node-datachannel), repris sans modification.
 
 ## ownshelf
 

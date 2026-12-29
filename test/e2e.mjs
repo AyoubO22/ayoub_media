@@ -802,10 +802,15 @@ try {
     await until("analyse finie", async () => !(await page.getByText(/^\d+ fichiers…$/).count()));
   });
   await step("redémarrage", async () => {
-    const before = await items();
+    const before = await items(), secret = () => page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.settings.igdbSecret));
+    await page.evaluate(() => window.bridge.call("setSettings", [{ igdbSecret: "cle-tres-secrete" }]));
     await app.close();
     ({ app, page } = await launch());
     await page.locator(".side").waitFor();
+    // sur Mac, la clé est chiffrée dans le fichier et relue grâce au Trousseau
+    assert.equal(await secret(), "cle-tres-secrete");
+    if (process.platform === "darwin") { assert.ok(!(await readFile(path.join(tmp, "data/settings.json"), "utf8")).includes("cle-tres-secrete")); assert.equal(await page.evaluate(() => window.bridge.call("keysTrouble", []).then((r) => r.ok)), ""); }
+    await page.evaluate(() => window.bridge.call("setSettings", [{ igdbSecret: "" }])); assert.equal(await secret(), "");
     const clean = (l) => JSON.parse(JSON.stringify(l.sort((a, b) => a.id.localeCompare(b.id)))); // sans les champs vides
     assert.deepEqual(clean(await items()), clean(before));
     assert.equal((await readdir(path.join(tmp, "biblio/items/film"))).filter((n) => n.endsWith(".tmp")).length, 0);

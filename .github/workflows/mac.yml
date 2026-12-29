@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read # vérifier les mises à jour automatiques
 env:
-  VERSION: 2.0.${{ github.run_number }}
+  VERSION: 2.1.${{ github.run_number }}
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true

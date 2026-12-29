@@ -1,9 +1,10 @@
 {
   "name": "millemedia",
   "productName": "Millemedia",
-  "version": "2.0.0",
-  "description": "Films, séries, anime, mangas, livres, jeux et musique : une seule bibliothèque, avec notes, avis et lecteurs intégrés.",
+  "version": "2.1.0",
+  "description": "Films, séries, anime, mangas, livres et jeux : une seule bibliothèque sur Mac, avec notes, avis et lecteurs intégrés.",
   "author": "AyoubO22",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "out/main/main.js",
@@ -26,6 +27,7 @@
     },
     "files": [
       "out/**",
+      "LICENSE",
       "THIRD_PARTY.md",
       "!node_modules/@fugood/**"
     ],

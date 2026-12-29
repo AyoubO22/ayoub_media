@@ -80,6 +80,10 @@ try {
   // le passage de la 1.0 à la 2.0
   offer = await build(90002, 2);
   a = await launch();
+  // la nouvelle version, signée autrement, relit les clés sans que macOS demande un mot de passe
+  assert.equal(await a.page.evaluate(() => window.bridge.call("init", []).then((r) => r.ok.settings.updateKey)), "essai");
+  assert.ok(!(await readFile(path.join(data, "settings.json"), "utf8")).includes('"essai"'));
+  console.log("ok  clés chiffrées, relues après la mise à jour");
   // la version 1.0.90001 lit son numéro dans le paquet interne, inchangé ici : c'est le fichier Info.plist qui fait foi
   await until("deuxième version", async () => { const s = await a.state(); return s.step === "prete" && s.version === "2.0.90002"; });
   const gone = new Promise((r) => a.e.process().once("exit", r));
