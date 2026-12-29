@@ -68,14 +68,26 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
       book.current = b;
       await b.open(data, "binary"); // « ready » n'échoue jamais : un fichier abîmé tournerait sans fin
       await b.ready;
+      // les images et les styles du livre ne sont prêts qu'ensuite ; au pire, on ouvre sans eux
+      await Promise.race([b.opened, new Promise((r) => setTimeout(r, 15_000))]);
       if (!on) return;
+      // le sommaire donne ses adresses depuis son propre dossier
+      const nav = b.packaging.navPath || b.packaging.ncxPath || "";
+      const from = (href: string) => {
+        if (!nav.includes("/")) return href;
+        const u = new URL(href, `http://livre/${nav}`), to = decodeURI(u.pathname.slice(1));
+        return b.spine.get(to) ? to + u.hash : href;
+      };
+      b.spine.each((s: { href?: string; linear?: boolean }) => { if (!s.href) s.linear = false; }); // chapitre absent du livre : il bloquerait le découpage
       const flat: Chapter[] = [];
-      const walk = (l: NavItem[], depth: number) => { for (const t of l) { flat.push({ label: t.label.trim(), depth, href: t.href, section: (b.spine.get(t.href.split("#")[0]) as unknown as Section | null)?.index ?? -1 }); if (t.subitems) walk(t.subitems, depth + 1); } };
+      const walk = (l: NavItem[], depth: number) => { for (const t of l) { const href = from(t.href); flat.push({ label: t.label.trim(), depth, href, section: (b.spine.get(href.split("#")[0]) as unknown as Section | null)?.index ?? -1 }); if (t.subitems) walk(t.subitems, depth + 1); } };
       walk(b.navigation.toc, 0);
       setToc(flat);
       setReady(true);
+      (b.locations as unknown as { pause: number }).pause = 0; // 100 ms d'attente par chapitre, sinon
       await b.locations.generate(CHUNK);
       if (!on) return;
+      split.current = true;
       setCut(b.locations.length());
       if (part.current) { const p = part.current; part.current = 0; await jump(b.locations.cfiFromPercentage(p)); }
       if (on && here.current) report(here.current);
@@ -91,13 +103,14 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   }, []);
 
   const here = useRef<Place | null>(null);
+  const split = useRef(false); // découpage fini : avant, tout compterait pour 0 %
   const report = (at: Place) => {
     const b = book.current;
     here.current = at;
     if (!b) return;
     cfi.current = at.cfi;
     setSection(at.section);
-    if (!b.locations.length() || part.current) return; // place inconnue tant que le livre n'est pas découpé
+    if (!split.current || part.current) return; // place inconnue tant que le livre n'est pas découpé
     const p = at.end ? 100 : b.locations.percentageFromCfi(at.cfi) * 100;
     setPct(p);
     save.current({ value: Math.round(p * 10) / 10, total: 100, loc: at.cfi, done: at.end });

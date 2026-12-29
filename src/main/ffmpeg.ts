@@ -43,11 +43,11 @@ export function parseProbe(text: string): Probe {
   for (const line of text.split("\n")) {
     const c = line.match(/^\s+Chapter #\d+:\d+: start (-?[\d.]+)/);
     if (c) { const ch: Chapter = { start: Math.max(0, +c[1]), title: "" }; probe.chapters.push(ch); last = ch; continue; }
-    const m = line.match(/^\s+Stream #0:(\d+)(?:\[0x[0-9a-f]+\])?(?:\((\w+)\))?: (Video|Audio|Subtitle|Data|Attachment): (\w+)(.*)/);
+    const m = line.match(/^\s+Stream #0:(\d+)(?:\[0x[0-9a-f]+\])?(?:\(([^)]+)\))?: (Video|Audio|Subtitle|Data|Attachment): (\w+)(.*)/);
     if (m) {
       last = null;
       const [, idx, lang = "", type, codec, rest] = m;
-      const base = { lang: lang === "und" ? "" : lang, title: "", codec, isDefault: rest.includes("(default)") };
+      const base = { lang: lang === "und" ? "" : lang.split("-")[0], title: "", codec, isDefault: rest.includes("(default)") };
       if (type === "Video" && !rest.includes("(attached pic)") && !probe.video) probe.video = { codec, tenBit: /p1[02](le|be)/.test(rest) };
       if (type === "Audio") { const a: Track = { ...base, index: probe.audio.length }; probe.audio.push(a); last = a; }
       if (type === "Subtitle") {
@@ -164,8 +164,21 @@ export function decodeText(b: Uint8Array): string {
 }
 
 const extracting = new Map<string, Promise<string>>();
+/** Les dessins et les calques d'un .ass deviennent du texte en WebVTT : « m 0 0 l 1280 0 », ou chaque réplique en double. */
+export function cleanVtt(text: string): string {
+  const seen = new Set<string>();
+  return text.split(/\n{2,}/).filter((b) => {
+    const at = b.indexOf("-->"), line = b.indexOf("\n", at);
+    if (at < 0 || line < 0) return true;
+    const cue = b.slice(line + 1).replace(/<[^>]+>/g, "").trim(), key = b.slice(b.lastIndexOf("\n", at) + 1).trim();
+    if (/^m( -?[\d.]+){2}( ([mnlbspc]|-?[\d.]+))*$/.test(cue) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join("\n\n");
+}
+export const subtitles = async (file: string, id: string, cacheDir: string) => cleanVtt(await rawSubtitles(file, id, cacheDir));
 /** Sous-titres convertis en WebVTT. Ceux d'un gros .mkv demandent de le lire en entier : on garde le résultat. */
-export async function subtitles(file: string, id: string, cacheDir: string): Promise<string> {
+async function rawSubtitles(file: string, id: string, cacheDir: string): Promise<string> {
   if (id.startsWith("f")) {
     const p = id.slice(1);
     const ext = extOf(p);

@@ -129,7 +129,7 @@ export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: st
   };
   const onEnded = () => {
     // un flux coupé avant la fin n'est pas une fin
-    if (duration && now() < duration - 5) { setPaused(true); return; }
+    if (st.current.stream && duration && now() < duration - 5) { setPaused(true); return; }
     save(true);
     const n = parts[idx + 1];
     if (n && sleep !== "chapitre") void load(n.id, 0, !n.direct);
@@ -160,7 +160,7 @@ export function AudioPlayer({ item, fileId, at: from }: { item: Item; fileId: st
   return (
     <>
       <audio ref={audio} onTimeUpdate={onTime} onPlay={() => { st.current.tick = Date.now(); setPaused(false); }} onPause={() => { setPaused(true); if (!audio.current?.ended) save(); }} onEnded={onEnded}
-        onError={() => { if (st.current.stream || st.current.retry || !audio.current?.getAttribute("src")) return; st.current.retry = true; void load(st.current.file, st.current.wanted, true); }} />
+        onError={() => { if (st.current.stream || st.current.retry || !audio.current?.getAttribute("src")) return; st.current.retry = true; void load(st.current.file, now() || st.current.wanted, true); }} />
       {big && (
         <aside className="listen-panel" aria-label="Lecteur audio">
           <header><button className="icon" aria-label="Réduire le lecteur" onClick={() => setBig(false)}><ChevronDown size={20} /></button><button onClick={() => { setBig(false); openSheet(item.id); }}>Voir la fiche</button></header>

@@ -138,10 +138,12 @@ export class Library {
     if (patch.status && patch.status !== before.status) {
       if (patch.status === "encours" && !item.startedAt) item.startedAt = today();
       if (patch.status === "termine" && !item.finishedAt) item.finishedAt = today();
+      // « fini » coché par erreur à l'instant : pas de fausse date au journal
+      if (before.status === "termine" && before.finishedAt === today() && !("finishedAt" in patch)) item.finishedAt = undefined;
     }
     this.items.set(id, item);
     await this.write(item);
-    if (item.kind !== before.kind) await rm(this.fileOf(before), { force: true });
+    if (item.kind !== before.kind) { await this.queue.get(this.fileOf(before))?.catch(() => {}); await rm(this.fileOf(before), { force: true }); }
     this.onChange({ items: [item] });
     return item;
   }
@@ -213,7 +215,7 @@ export class Library {
     }
     const item = this.get(id), files = item.files.map((f) => (f.id === fileId ? { ...f, position: undefined } : f));
     // coché par erreur à l'instant : la fiche n'est plus « finie » non plus
-    const undo: Partial<Item> = item.status === "termine" && item.finishedAt === today() ? { status: "encours", finishedAt: undefined } : {};
+    const undo: Partial<Item> = item.status === "termine" && item.finishedAt === today() ? { status: "encours" } : {};
     if (reach?.rank) return this.update(id, { ...undo, files, progress: Math.min(item.progress ?? 0, reach.rank - 1) });
     return this.update(id, { ...undo, files, progress: files.filter((f) => f.position?.done).length });
   }
