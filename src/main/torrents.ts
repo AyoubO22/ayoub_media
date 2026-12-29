@@ -3,6 +3,7 @@ import type { Torrent, TorrentFile } from "webtorrent";
 
 const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts)$/i;
 
+export interface TorrentAsk { infoHash: string; sources?: string[]; fileIdx?: number }
 export interface TorrentSession {
   torrent: Torrent;
   file: TorrentFile;
@@ -11,44 +12,85 @@ export interface TorrentSession {
 /** Moteur torrent local : il ne garde que le torrent actif pour éviter de saturer le Mac. */
 export class TorrentEngine {
   private readonly client: WebTorrent;
-  private readonly sessions = new Map<string, TorrentSession>();
+  private readonly torrents = new Map<string, Torrent>();
+  /** jeton de lecture → ouverture en cours ou faite */
+  private readonly jobs = new Map<string, { hash: string; session: Promise<TorrentSession> }>();
+  private readonly wait: number;
 
-  constructor(Client: typeof WebTorrent) { this.client = new Client({ lsd: true, natUpnp: true, natPmp: true }); }
+  constructor(Client: typeof WebTorrent, options: Record<string, unknown> = { lsd: true, natUpnp: true, natPmp: true }, wait = 45_000) {
+    this.wait = wait;
+    this.client = new Client(options);
+    // sans écouteur, une erreur du client ferait tomber toute l'app
+    this.client.on("error", (e: Error) => console.error("[torrent]", e.message));
+  }
 
-  async open(id: string, sources: string[] = [], fileIdx?: number, path?: string): Promise<TorrentSession> {
+  /** Les demandes d'un même jeton partagent l'ouverture. Un échec n'est pas retenu : la demande suivante réessaie. */
+  open(token: string, ask: TorrentAsk, path?: string): Promise<TorrentSession> {
+    const old = this.jobs.get(token);
+    if (old) return old.session;
+    const hash = ask.infoHash.toLowerCase();
+    for (const h of [...this.torrents.keys()]) if (h !== hash) void this.drop(h);
+    const session = this.start(hash, ask, path);
+    const job = { hash, session };
+    this.jobs.set(token, job);
+    session.catch(() => { if (this.jobs.get(token) === job) this.jobs.delete(token); });
+    return session;
+  }
+
+  private async start(hash: string, { sources = [], fileIdx }: TorrentAsk, path?: string): Promise<TorrentSession> {
+    // un autre épisode du même torrent : webtorrent refuse de l'ajouter deux fois
+    const torrent = this.torrents.get(hash) ?? this.add(hash, sources, path);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Le torrent met trop longtemps à fournir ses métadonnées.")), this.wait);
+        const end = (e?: Error) => { clearTimeout(timer); if (e) reject(e); else resolve(); };
+        torrent.on("error", end);
+        torrent.on("close", () => end(new Error("Lecture arrêtée.")));
+        torrent.on("ready", () => end());
+        if (torrent.ready) end();
+      });
+      const file = (fileIdx !== undefined && torrent.files[fileIdx]) || torrent.files.filter((f) => VIDEO.test(f.name)).sort((a, b) => b.length - a.length)[0];
+      if (!file) throw new Error("Aucun fichier vidéo trouvé dans ce torrent.");
+      for (const f of torrent.files) if (f !== file) f.deselect();
+      file.select();
+      return { torrent, file };
+    } catch (e) {
+      if (this.torrents.get(hash) === torrent) await this.drop(hash);
+      throw e;
+    }
+  }
+
+  private add(hash: string, sources: string[], path?: string): Torrent {
     // Torrentio prefixe ses trackers par « tracker: » dans le protocole Stremio.
     // Le préfixe décrit la source mais ne fait pas partie de l'URL magnet.
     const trackers = sources.map((s) => s.replace(/^tracker:/i, "")).filter((s) => /^(udp|https?|wss?):\/\//i.test(s));
-    const encoded = [`magnet:?xt=urn:btih:${id}`, ...trackers.map((s) => `tr=${encodeURIComponent(s)}`)].join("&");
-    const torrent = this.client.add(encoded, path ? { path } : undefined);
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Le torrent met trop longtemps à fournir ses métadonnées.")), 45_000);
-      const ready = () => { clearTimeout(timer); resolve(); };
-      torrent.on("ready", ready);
-      torrent.on("error", (e: Error) => { clearTimeout(timer); reject(e); });
-      if (torrent.ready) ready();
+    const magnet = [`magnet:?xt=urn:btih:${hash}`, ...trackers.map((s) => `tr=${encodeURIComponent(s)}`)].join("&");
+    // « deselect » : sinon webtorrent télécharge tout le torrent, toute la saison pour un seul épisode
+    const torrent = this.client.add(magnet, { ...(path ? { path } : {}), deselect: true });
+    this.torrents.set(hash, torrent);
+    // arrêté par nous ou par une erreur (disque plein) : la prochaine lecture repart d'un torrent neuf
+    torrent.on("close", () => {
+      if (this.torrents.get(hash) === torrent) this.torrents.delete(hash);
+      for (const [token, job] of this.jobs) if (job.hash === hash) this.jobs.delete(token);
     });
-    const file = (fileIdx !== undefined && torrent.files[fileIdx]) || torrent.files.filter((f) => VIDEO.test(f.name)).sort((a, b) => b.length - a.length)[0];
-    if (!file) {
-      torrent.destroy();
-      throw new Error("Aucun fichier vidéo trouvé dans ce torrent.");
-    }
-    file.select();
-    return { torrent, file };
+    return torrent;
   }
 
-  add(token: string, session: TorrentSession) { this.sessions.set(token, session); }
-  get(token: string) { return this.sessions.get(token); }
-
-  async close(token: string) {
-    const session = this.sessions.get(token);
-    if (!session) return;
-    this.sessions.delete(token);
-    await new Promise<void>((resolve) => session.torrent.destroy(() => resolve()));
+  private drop(hash: string): Promise<void> {
+    const torrent = this.torrents.get(hash);
+    this.torrents.delete(hash);
+    for (const [token, job] of this.jobs) if (job.hash === hash) this.jobs.delete(token);
+    return new Promise((resolve) => { if (torrent) torrent.destroy(() => resolve()); else resolve(); });
   }
+
+  /** Dossiers ou fichiers du cache en cours d'utilisation. */
+  get busy(): Set<string> { return new Set([...this.torrents.values()].flatMap((t) => t.files.map((f) => f.path.split(/[\\/]/)[0]))); }
+
+  /** Lecteur fermé : plus rien ne se télécharge ; ce qui est déjà là reste dans le cache. */
+  async stop() { await Promise.all([...this.torrents.keys()].map((h) => this.drop(h))); }
 
   async closeAll() {
-    for (const token of this.sessions.keys()) await this.close(token);
+    await this.stop();
     await new Promise<void>((resolve) => this.client.destroy(() => resolve()));
   }
 }

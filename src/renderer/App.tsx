@@ -136,7 +136,7 @@ function Shell() {
         <Side />
         <main>
           <Top />
-          {libraryError ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
+          {libraryError && view !== "reglages" ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
             : query.trim() || view === "accueil" ? <Home /> : view === "journal" ? <Journal /> : view === "stats" ? <Stats /> : view === "disques" ? <Disks /> : view === "reglages" ? <Prefs /> : <Shelf key={view} kind={view} />}
         </main>
         <Panel />

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
-import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -32,7 +32,8 @@ import * as ff from "./ffmpeg.ts";
 import { findMoved } from "./moved.ts";
 import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
-import type { TorrentEngine, TorrentSession } from "./torrents.ts";
+import type { TorrentAsk, TorrentEngine } from "./torrents.ts";
+import { trim } from "./cache.ts";
 import { torrentResponse } from "./torrent-response.ts";
 import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSource } from "./tele.ts";
 
@@ -68,19 +69,24 @@ async function loadSettings() {
   settings = { ...base, ...saved };
   dress();
 }
+let saving: Promise<void> = Promise.resolve();
 async function saveSettings(patch: Partial<Settings>) {
   settings = { ...settings, ...patch };
   dress();
-  await mkdir(path.dirname(settingsFile()), { recursive: true });
-  await writeFile(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
-  await rename(`${settingsFile()}.tmp`, settingsFile());
+  // l'un après l'autre : deux enregistrements simultanés se voleraient le fichier temporaire
+  saving = saving.catch(() => {}).then(async () => {
+    await mkdir(path.dirname(settingsFile()), { recursive: true });
+    await writeFile(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
+    await rename(`${settingsFile()}.tmp`, settingsFile());
+  });
+  await saving;
   return settings;
 }
 
 // ---------- état ----------
 let lib: Library;
 let win: BrowserWindow | null = null;
-const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean; torrent?: never } | { torrent: TorrentSession }>();
+const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean }>();
 let torrentEngine: TorrentEngine | null = null;
 const getTorrentEngine = async () => {
   if (!torrentEngine) {
@@ -90,8 +96,16 @@ const getTorrentEngine = async () => {
   }
   return torrentEngine;
 };
-const pendingTorrents = new Map<string, { infoHash: string; sources?: string[]; fileIdx?: number }>();
-const openingTorrents = new Map<string, Promise<TorrentSession>>();
+const torrents = new Map<string, TorrentAsk>();
+const torrentsDir = () => path.join(cacheDir(), "torrents");
+async function openTorrent(token: string) {
+  const ask = torrents.get(token);
+  if (!ask) throw new Error("Torrent expiré.");
+  return (await getTorrentEngine()).open(token, ask, torrentsDir());
+}
+/** Les vidéos déjà reçues servent à reprendre plus tard, dans cette limite. */
+const TORRENTS_MAX = 10e9, COMICS_MAX = 5e9;
+const trimTorrents = () => trim(torrentsDir(), TORRENTS_MAX, torrentEngine?.busy);
 const torrentErrors = new Map<string, string>();
 let castTurn = 0, onTv = false;
 function recordTorrentError(token: string, error: unknown) {
@@ -105,13 +119,19 @@ function recordTorrentError(token: string, error: unknown) {
 const send = (name: string, data: unknown) => { if (win && !win.isDestroyed()) win.webContents.send("event", name, data); };
 let libraryError = "";
 async function openLibrary() {
-  libraryError = "";
-  lib = new Library(settings.libraryDir);
-  lib.onChange = (c) => send("items", c);
+  await lib?.flush();
+  // remplacée une fois lue : à moitié chargée, elle ferait oublier les épisodes et revenir des jeux en double
+  const next = new Library(settings.libraryDir);
+  next.onChange = (c) => send("items", c);
+  const error = await loadLibrary(next);
+  lib = next;
+  libraryError = error;
+}
+async function loadLibrary(next: Library): Promise<string> {
   // ne pas recréer une bibliothèque vide à la place d'un disque débranché
   const volume = settings.libraryDir.match(/^\/Volumes\/[^/]+/)?.[0];
-  if (volume && !existsSync(volume)) { libraryError = `Le disque de ta bibliothèque n'est pas branché (${settings.libraryDir}).`; return; }
-  try { await lib.load(); } catch (e) { libraryError = `Bibliothèque inaccessible : ${(e as Error).message}`; }
+  if (volume && !existsSync(volume)) return `Le disque de ta bibliothèque n'est pas branché (${settings.libraryDir}).`;
+  try { await next.load(); return ""; } catch (e) { return `Bibliothèque inaccessible : ${(e as Error).message}`; }
 }
 
 /** Retrouve les fichiers déplacés sous les dossiers connus. Rend leur nombre. */
@@ -147,15 +167,20 @@ const updater = new Updater({
   key: () => settings.updateKey, send: (s) => send("update", s), base: process.env.AYOUB_MEDIA_MAJ, homes: process.env.AYOUB_MEDIA_APPS?.split(":"),
 });
 let reopen = false;
-app.on("will-quit", () => updater.install(reopen));
+let last = false;
+app.on("will-quit", (e) => {
+  // en se fermant, la fenêtre envoie la dernière position : on lui laisse le temps de s'écrire
+  if (!last && lib) { e.preventDefault(); last = true; void lib.flush().then(() => app.quit()); return; }
+  updater.install(reopen);
+});
 
 const releases = new Releases({
-  file: path.join(app.getPath("userData"), "episodes.json"), items: () => lib.items.values(), settings: () => settings, send: (s) => send("episodes", s),
+  file: path.join(app.getPath("userData"), "episodes.json"), items: () => lib.items.values(), ready: () => !libraryError, settings: () => settings, send: (s) => send("episodes", s),
   notify(title, body, item) {
     send("news", { title, body, item });
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body });
-    n.on("click", () => { if (win?.isMinimized()) win.restore(); win?.show(); if (item) send("open", item); });
+    n.on("click", () => { showWindow(); if (item) send("open", item); });
     n.show();
   },
 });
@@ -173,9 +198,15 @@ function fromCatalog(r: CatalogResult): Partial<Item> {
   return { ...Object.fromEntries(Object.entries(rest).filter(([k, v]) => v && k !== "url")), genres: r.genres ?? [], source: { catalog, id, url: r.url } };
 }
 async function tryCover(id: string, ...urls: (string | undefined)[]) {
+  const old = lib.items.get(id)?.cover;
   for (const url of urls) {
     if (!url) continue;
-    try { await lib.setCover(id, await getImage(url)); return; } catch (e) { console.error("[pochette]", (e as Error).message); }
+    try {
+      const image = await getImage(url);
+      if (lib.items.get(id)?.cover !== old) return; // choisie à la main entre-temps
+      await lib.setCover(id, image);
+      return;
+    } catch (e) { console.error("[pochette]", (e as Error).message); }
   }
 }
 /** Pochette tirée du fichier lui-même. */
@@ -188,12 +219,12 @@ async function coverFromFile(id: string) {
     const data = kind === "comic" ? await (await comic(f.path, cacheDir())).read(0) : kind === "epub" ? (await epubInfo(f.path)).cover : kind === "video" || kind === "audio" ? await ff.thumbnail(f.path)
       // macOS sait dessiner la première page d'un PDF
       : kind === "pdf" && process.platform === "darwin" ? (await nativeImage.createThumbnailFromPath(f.path, { width: 600, height: 900 })).toJPEG(88) : null;
-    if (data?.length) await lib.setCover(id, data);
+    if (data?.length && !lib.items.get(id)?.cover) await lib.setCover(id, data);
   } catch (e) { console.error("[pochette]", (e as Error).message); }
 }
 
 // Compléter les fiches en arrière-plan, une à la fois pour respecter les catalogues.
-const queue: { id: string; image?: string; spare?: string }[] = [];
+const queue: { id: string; image?: string; spare?: string; /** compléter aussi une fiche déjà identifiée */ full?: boolean; tries?: number }[] = [];
 let working = false;
 let total = 0;
 async function enrich(jobs: typeof queue) {
@@ -201,25 +232,51 @@ async function enrich(jobs: typeof queue) {
   total += jobs.length;
   if (working) return;
   working = true;
+  try { await enrichAll(); } finally {
+    working = false;
+    total = 0;
+    win?.setProgressBar(-1);
+    send("enrich", null);
+  }
+}
+/** Ce que la fiche a déjà, sans les champs vides. */
+const filled = (i: Item) => Object.fromEntries(Object.entries(i).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
+/** Identifiée, mais sans ses détails : un jeu importé de Steam, ou un catalogue en panne ce jour-là. */
+const unfinished = (i: Item) => /^(steam|openlibrary|tmdb-)/.test(i.source?.catalog ?? "") && !i.synopsis && !i.creator;
+async function enrichAll() {
   while (queue.length) {
     const job = queue.shift()!;
-    const item = lib.items.get(job.id);
+    let item = lib.items.get(job.id);
     if (!item) continue;
+    let pause = 0;
+    const slow = item.kind === "anime" || item.kind === "manga" ? 2100 : 400;
     win?.setProgressBar((total - queue.length - 1) / total);
     send("enrich", { done: total - queue.length - 1, total, title: item.title });
     try {
-      if (job.image) await tryCover(item.id, job.image);
+      if (job.image) {
+        await tryCover(item.id, job.image);
+        item = lib.items.get(job.id); // relue, avec sa pochette
+        if (!item) continue;
+      }
       if (item.source?.catalog === "myanimelist" && !item.cover) {
+        pause = slow;
         const r = (await fromMal([item.source.id], item.kind === "manga" ? "MANGA" : "ANIME")).get(item.source.id);
         if (r) { await lib.update(item.id, { ...fromCatalog(r), title: r.title, total: item.total ?? r.total }); await tryCover(item.id, r.image); }
-        await new Promise((r) => setTimeout(r, 2100));
       } else if (item.source && !item.cover) {
         // fiche déjà identifiée, mais sa pochette n'était pas arrivée
-        const same = (await search(item.kind, item.title, settings)).find((r) => r.catalog === item.source!.catalog && r.id === item.source!.id);
+        pause = slow;
+        const from = item.source, only = (c: string, key: string) => (from.catalog.startsWith(c) ? key : ""); // dans son catalogue d'origine
+        const keys = { ...settings, tmdbKey: only("tmdb", settings.tmdbKey), tvdbKey: only("tvdb", settings.tvdbKey), igdbId: only("igdb", settings.igdbId) };
+        const same = (await search(item.kind, item.title, keys)).find((r) => r.catalog === from.catalog && r.id === from.id);
         if (same) await tryCover(item.id, same.image, ...(same.images ?? []));
-        await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
+      }
+      if (job.full && item.source && unfinished(item)) {
+        pause = slow;
+        const more = fromCatalog(await details({ ...item.source, title: item.title, genres: [] } as CatalogResult, settings)), now = lib.items.get(item.id);
+        if (now) await lib.update(item.id, { ...more, ...filled(now) });
       }
       if (!item.source) {
+        pause = slow;
         const found = await search(item.kind, [item.title, item.kind === "livre" ? item.creator : ""].filter(Boolean).join(" "), settings);
         const hit = bestMatch(found, item.title, item.year);
         if (hit) {
@@ -228,21 +285,22 @@ async function enrich(jobs: typeof queue) {
           if (now) {
             // ce que l'utilisateur ou son export a déjà rempli reste prioritaire
             if (now.psnId && !now.steamId) delete full.steamId; // joué sur console : pas de bouton Steam
-            const own = Object.fromEntries(Object.entries(now).filter(([, v]) => v !== undefined && v !== "" && !(Array.isArray(v) && !v.length)));
-            await lib.update(item.id, { ...fromCatalog(full), ...own });
+            await lib.update(item.id, { ...fromCatalog(full), ...filled(now) });
             if (!now.cover) await tryCover(item.id, full.image, ...(full.images ?? []));
           }
         }
-        await new Promise((r) => setTimeout(r, item.kind === "anime" || item.kind === "manga" ? 2100 : 400));
       }
-    } catch (e) { console.error("[catalogue]", (e as Error).message); }
-    if (job.spare && lib.items.has(item.id) && !lib.get(item.id).cover) await tryCover(item.id, job.spare);
-    if (lib.items.has(item.id)) await coverFromFile(item.id);
+    } catch (e) {
+      const why = (e as Error).message;
+      console.error("[catalogue]", why);
+      // le catalogue dit stop : attendre et reprendre cette fiche, au lieu de gâcher toutes les suivantes
+      job.tries = (job.tries ?? 0) + 1;
+      if (/demande de patienter/.test(why) && job.tries < 3) { queue.unshift(job); await new Promise((r) => setTimeout(r, 60_000)); continue; }
+    }
+    if (pause) await new Promise((r) => setTimeout(r, pause));
+    if (job.spare && lib.items.has(job.id) && !lib.get(job.id).cover) await tryCover(job.id, job.spare);
+    if (lib.items.has(job.id)) await coverFromFile(job.id);
   }
-  working = false;
-  total = 0;
-  win?.setProgressBar(-1);
-  send("enrich", null);
 }
 
 const rootsOnline = (): Root[] => settings.roots.map((r) => ({ ...r, online: existsSync(r.path) }));
@@ -307,7 +365,7 @@ async function storePsn(games: PsnGame[], known: Set<string>) {
   for (const g of games) {
     const status = statusOf(g, Date.now()), hours = g.minutes ? Math.round(g.minutes / 6) / 10 : undefined;
     // la date du dernier trophée est la meilleure idée qu'on ait de la fin
-    const finishedAt = status === "termine" ? g.trophyDate?.slice(0, 10) : undefined;
+    const finishedAt = status === "termine" ? (g.trophyDate && new Date(g.trophyDate).toLocaleDateString("sv")) || undefined : undefined;
     const id = byPsn.get(g.psnId) ?? byTitle.get(titleKey(g.title)), old = id ? lib.items.get(id) : undefined;
     if (!old) {
       if (known.has(g.psnId)) continue; // supprimée par l'utilisateur : elle ne revient pas
@@ -331,6 +389,20 @@ async function storePsn(games: PsnGame[], known: Set<string>) {
   return { added, updated };
 }
 
+/** Le livre déjà dans la bibliothèque, d'après ce que dit l'EPUB. */
+const sameBook = (title: string, creator?: string, isbn?: string) =>
+  [...lib.items.values()].find((i) => i.kind === "livre" && ((isbn && i.isbn === isbn) || (norm(i.title) === norm(title) && (!creator || norm(i.creator ?? "") === norm(creator)))));
+/** Un dossier et ce qu'il contient, ou le dossier lui-même s'il n'y a que des images (et leur ComicInfo.xml). */
+async function inside(dir: string): Promise<string[]> {
+  const l = await walk(dir);
+  return l.some((p) => readerFor(p) !== "external") ? l : [`${dir}/`];
+}
+/** Des fichiers ont changé de dossier : les fiches et les synchronisations suivent. */
+async function follow(from: string, to: string) {
+  for (const f of [...lib.items.values()].flatMap((i) => i.files)) if (f.path.startsWith(`${from}/`)) await sync.moved(f.path, to + f.path.slice(from.length)).catch(() => {});
+  return lib.relocate(from, to);
+}
+
 // ---------- ce que l'interface peut demander ----------
 const api = {
   init: () => ({ episodes: releases.all, items: [...lib.items.values()], broken: lib.broken, error: libraryError, settings, roots: rootsOnline(), mac: process.platform === "darwin" }),
@@ -348,8 +420,7 @@ const api = {
     const title = meta?.title?.trim() || path.basename(file, path.extname(file));
     const isbn = meta?.isbn;
     const creator = meta?.creator;
-    const existing = [...lib.items.values()].find((i) => i.kind === "livre" && ((isbn && i.isbn === isbn) || (norm(i.title) === norm(title) && (!creator || norm(i.creator ?? "") === norm(creator)))));
-    const item = existing ?? await lib.create({ kind: "livre", title, creator, isbn, status: "envie" });
+    const item = sameBook(title, creator, isbn) ?? await lib.create({ kind: "livre", title, creator, isbn, status: "envie" });
     await lib.addFiles(item.id, [{ path: file, label: path.basename(file) }]);
     void coverFromFile(item.id);
     const updated = lib.get(item.id);
@@ -362,8 +433,10 @@ const api = {
     return item;
   },
   async applyCatalog(id: string, r: CatalogResult) {
-    const full = await details(r, settings);
-    const item = await lib.update(id, fromCatalog(full));
+    const full = await details(r, settings), old = lib.get(id), was = old.source;
+    // ce que l'ancienne fiche avait apporté ne concerne pas la nouvelle
+    const wrong: Partial<Item> = was && (was.catalog !== r.catalog || was.id !== r.id) ? { originalTitle: undefined, creator: undefined, year: undefined, synopsis: undefined, total: undefined, ...(old.platform !== "PC (Steam)" && { steamId: undefined }) } : {};
+    const item = await lib.update(id, { ...wrong, ...fromCatalog(full) });
     await tryCover(id, full.image, ...(full.images ?? []));
     return lib.get(item.id);
   },
@@ -384,8 +457,7 @@ const api = {
     const all: string[] = [];
     for (const p of paths) {
       if (!(await stat(p)).isDirectory()) { all.push(p); continue; }
-      const inside = await walk(p);
-      all.push(...(inside.length ? inside : [`${p}/`]));
+      all.push(...await inside(p));
     }
     const k = id ? lib.get(id).kind : kind;
     const groups = groupFiles(all, { path: path.dirname(paths[0]), kind: k ?? "auto" }, id ? [] : lib.items.values());
@@ -430,8 +502,7 @@ const api = {
     const picked = await pick({ properties: folder ? ["openDirectory"] : ["openFile", "multiSelections"] });
     if (!picked.length) return null;
     let paths = picked;
-    if (folder) paths = await walk(picked[0]);
-    if (folder && !paths.length) paths = [`${picked[0]}/`];
+    if (folder) paths = await inside(picked[0]);
     const groups = groupFiles(paths, { path: path.dirname(picked[0]), kind: item.kind }, []);
     let files = groups.flatMap((g) => g.files);
     if (!folder) {
@@ -519,10 +590,10 @@ const api = {
     return ff.subtitles("", subId, cacheDir());
   },
   whereToWatch: (id: string, episode?: number) => whereToWatch(lib.get(id), episode, settings, settings.country || app.getLocaleCountryCode() || "FR"),
-  async torrentioStreams(id: string, episode?: number) {
+  async torrentioStreams(id: string, episode?: number, season?: number) {
     const item = lib.get(id);
-    const streams = await torrentioStreams(item, settings.torrentioManifestUrl || TORRENTIO_MANIFEST, settings.tmdbKey, episode);
-    await mkdir(path.join(cacheDir(), "torrents"), { recursive: true });
+    const streams = await torrentioStreams(item, settings.torrentioManifestUrl || TORRENTIO_MANIFEST, settings.tmdbKey, episode, season);
+    await mkdir(torrentsDir(), { recursive: true });
     const playable = [];
     for (const stream of streams) {
       const token = randomUUID();
@@ -530,7 +601,7 @@ const api = {
         remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
         playable.push({ ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url });
       } else if (stream.infoHash) {
-        pendingTorrents.set(token, { infoHash: stream.infoHash, sources: stream.sources, fileIdx: stream.fileIdx });
+        torrents.set(token, { infoHash: stream.infoHash, sources: stream.sources, fileIdx: stream.fileIdx });
         playable.push({ ...stream, url: `app://local/torrent/${token}` });
       }
     }
@@ -556,8 +627,7 @@ const api = {
   async relocateRoot(from: string) {
     const [to] = await pick({ properties: ["openDirectory"], message: "Où se trouve ce dossier maintenant ?" });
     if (!to) return null;
-    for (const f of [...lib.items.values()].flatMap((i) => i.files)) if (f.path.startsWith(`${from}/`)) await sync.moved(f.path, to + f.path.slice(from.length)).catch(() => {});
-    const moved = await lib.relocate(from, to);
+    const moved = await follow(from, to);
     await saveSettings({ roots: settings.roots.map((r) => (r.path === from ? { ...r, path: to } : r)) });
     return { roots: rootsOnline(), moved };
   },
@@ -576,6 +646,8 @@ const api = {
       if (extOf(g.files[0].path) === "epub") {
         const e = await epubInfo(g.files[0].path).catch(() => null);
         if (e) data = { title: e.title, creator: e.creator, isbn: e.isbn };
+        const same = g.kind === "livre" && e?.title && sameBook(e.title, e.creator, e.isbn);
+        if (same) { await lib.addFiles(same.id, g.files); continue; }
       }
       const item = await lib.create({ ...data, kind: g.kind, title: data.title || g.title, year: g.year });
       await lib.addFiles(item.id, g.files);
@@ -585,7 +657,7 @@ const api = {
     return groups.length;
   },
   enrichMissing() {
-    const jobs = [...lib.items.values()].filter((i) => !i.source || !i.cover).map((i) => ({ id: i.id }));
+    const jobs = [...lib.items.values()].filter((i) => !i.source || !i.cover || unfinished(i)).map((i) => ({ id: i.id, full: true }));
     void enrich(jobs);
     return jobs.length;
   },
@@ -608,14 +680,20 @@ const api = {
     if (!p || p === settings.libraryDir) return false;
     const from = settings.libraryDir;
     if (p.startsWith(`${from}/`)) throw new Error("Choisis un dossier en dehors de la bibliothèque actuelle.");
-    await lib.flush();
     // un dossier qui contient déjà une bibliothèque est ouvert tel quel ; sinon on y copie l'actuelle, sans effacer l'ancienne
-    if (!existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"))) {
-      await cp(path.join(from, "items"), path.join(p, "items"), { recursive: true });
-      for (const d of ["covers", "sync"]) if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true });
+    const copy = !existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"));
+    if (copy) {
+      for (const d of ["covers", "sync", "Z-Library"]) if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true });
+      // les fiches en dernier et sous un autre nom : une copie interrompue ne passe jamais pour une bibliothèque entière
+      const half = path.join(p, "items.copie");
+      await rm(half, { recursive: true, force: true });
+      await lib.flush();
+      await cp(path.join(from, "items"), half, { recursive: true, filter: (f) => !f.endsWith(".tmp") });
+      await rename(half, path.join(p, "items"));
     }
     await saveSettings({ libraryDir: p });
     await openLibrary();
+    if (copy) await follow(path.join(from, "Z-Library"), path.join(p, "Z-Library"));
     return true;
   },
   reload: () => openLibrary(),
@@ -636,8 +714,8 @@ const api = {
     if (remoteUrl) {
       const [, from, token] = new URL(remoteUrl).pathname.split("/");
       const source = remoteStreams.get(token);
-      if (from === "torrent") src = { url: await torrentRelay(token), size: (await getTorrentEngine()).get(token)?.file.length };
-      else if (from === "remote" && source && "url" in source) src = { url: source.url!, referer: source.referer, origin: source.origin, audioUrl: source.audio, hls: source.hls };
+      if (from === "torrent") src = { url: await torrentRelay(token), size: (await openTorrent(token)).file.length };
+      else if (from === "remote" && source) src = { url: source.url, referer: source.referer, origin: source.origin, audioUrl: source.audio, hls: source.hls };
       else throw new Error("Flux expiré.");
     } else {
       const file = await filePath(id, fileId);
@@ -697,7 +775,11 @@ const api = {
   syncStart: (id: string, fileId: string, book: BookText) => sync.start(id, fileId, book),
   syncStop: () => sync.stop(),
   addTime: (id: string, field: "readTime" | "listenTime", seconds: number) => lib.addTime(id, field, seconds),
-  releaseFiles() { closeComics(); },
+  /** Lecteur fermé : les archives sont rendues au disque, et le torrent arrête de se télécharger. */
+  releaseFiles() {
+    closeComics();
+    if (torrentEngine) void torrentEngine.stop().then(trimTorrents);
+  },
   fullscreen: (on: boolean) => win?.setFullScreen(on),
 };
 export type Api = typeof api;
@@ -754,42 +836,26 @@ async function handle(req: Request): Promise<Response> {
         const audio = Number(q.get("audio") ?? 0);
         const body = ff.openStream({
           sid: q.get("sid")!, file, t: Number(q.get("t")), audio, copy: Boolean(q.get("copy")), hevc: p.video?.codec === "hevc",
-          copyAudio: p.audio[audio]?.codec === "aac", mac: process.platform === "darwin",
+          copyAudio: p.audio[audio]?.codec === "aac", video: Boolean(p.video), mac: process.platform === "darwin",
         });
         return new Response(body, { headers: { "Content-Type": p.video ? "video/mp4" : "audio/mp4", "Cache-Control": "no-store" } });
       }
       case "torrent": {
         const token = parts[1];
-        const engine = await getTorrentEngine();
-        let session = engine.get(token);
-        if (!session) {
-          let opening = openingTorrents.get(token);
-          const pending = pendingTorrents.get(token);
-          if (!opening && pending) {
-            pendingTorrents.delete(token);
-            opening = engine.open(pending.infoHash, pending.sources, pending.fileIdx, path.join(cacheDir(), "torrents"))
-              .then((session) => { engine.add(token, session); return session; })
-              .finally(() => openingTorrents.delete(token));
-            openingTorrents.set(token, opening);
-          }
-          if (opening) session = await opening;
-        }
-        // HEAD et GET peuvent arriver ensemble ; ils partagent l'ouverture du torrent.
-        if (!session) {
-          if (!torrentErrors.has(token)) recordTorrentError(token, new Error("Torrent expiré."));
-          return new Response(torrentErrors.get(token), { status: 404 });
-        }
+        torrentErrors.delete(token); // un nouvel essai ne doit pas afficher l'ancienne panne
+        const session = await openTorrent(token);
         return torrentResponse(session.file, req, MIME[extOf(session.file.name)] ?? "video/mp4", (e) => recordTorrentError(token, e));
       }
       case "remote": {
         const source = remoteStreams.get(parts[1]);
-        if (!source || !("url" in source)) return new Response("Flux expiré.", { status: 404 });
+        if (!source) return new Response("Flux expiré.", { status: 404 });
         const target = url.searchParams.get("source") ?? source.url;
         let targetUrl: URL;
         try { targetUrl = new URL(target); } catch { return new Response("Adresse de flux invalide.", { status: 400 }); }
         if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") return new Response("Adresse de flux refusée.", { status: 400 });
         const headers = new Headers(req.headers);
-        headers.delete("host");
+        // l'adresse interne de l'app ferait refuser la demande par certains serveurs
+        for (const h of ["host", "origin", "referer"]) headers.delete(h);
         if (source.referer) headers.set("Referer", source.referer);
         if (source.origin) headers.set("Origin", source.origin);
         const r = await net.fetch(targetUrl.href, { method: req.method, headers });
@@ -859,7 +925,17 @@ function createWindow() {
   // rien ne remplace l'app dans sa fenêtre ; les liens s'ouvrent dans le navigateur
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("app://local/")) { e.preventDefault(); if (/^https?:/.test(url)) void shell.openExternal(url); } });
+  // sur Mac, l'app continue sans fenêtre : une fenêtre détruite ne doit plus servir
+  const mine = win;
+  mine.on("closed", () => { if (win === mine) win = null; });
   void win.loadURL("app://local/index.html");
+}
+let started = false; // avant, ni l'adresse app:// ni la bibliothèque ne sont prêtes
+function showWindow() {
+  if (!win) { if (started) createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function menu() {
@@ -872,10 +948,12 @@ function menu() {
   ]));
 }
 
-app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
-app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
-app.on("window-all-closed", () => { ff.stopAllStreams(); void stopCast(); closeComics(); if (process.platform !== "darwin") app.quit(); });
+app.on("second-instance", showWindow);
+app.on("activate", () => { if (!win) showWindow(); });
+app.on("window-all-closed", () => { ff.stopAllStreams(); void stopCast(); api.releaseFiles(); if (process.platform !== "darwin") app.quit(); });
 let flushed = false;
+/** Un réseau ou une télé qui ne répond plus ne doit pas empêcher l'app de quitter. */
+const soon = (p: Promise<unknown>) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
 app.on("before-quit", (e) => {
   ff.stopAllStreams();
   stopAniCli();
@@ -883,7 +961,7 @@ app.on("before-quit", (e) => {
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
-  void Promise.all([lib.flush(), stopCast().catch(() => {})]).then(async () => { if (torrentEngine) await torrentEngine.closeAll(); flushed = true; app.quit(); });
+  void Promise.all([lib.flush(), saving.catch(() => {}), soon(stopCast()), torrentEngine && soon(torrentEngine.closeAll())]).then(() => { flushed = true; app.quit(); });
 });
 
 void app.whenReady().then(async () => {
@@ -899,6 +977,7 @@ void app.whenReady().then(async () => {
     try { return { ok: await (api as Record<string, (...a: any[]) => unknown>)[name](...args) }; } catch (err) { return { error: (err as Error).message }; }
   });
   menu();
+  started = true;
   createWindow();
   await releases.load();
   send("episodes", releases.all);
@@ -912,10 +991,21 @@ void app.whenReady().then(async () => {
   void psn.load().then(() => { setTimeout(consoles, 8000); setInterval(consoles, 6 * 3_600_000); });
   const fresh = () => void updater.check().catch((e) => console.error("[maj]", (e as Error).message));
   void updater.start().then(() => { setTimeout(fresh, 5000); setInterval(fresh, 3 * 3_600_000); }, (e) => console.error("[maj]", (e as Error).message));
-  let before = "";
-  setInterval(() => {
-    const r = rootsOnline();
+  // sans bloquer l'app quand un disque met du temps à répondre
+  let before = "", asking = false;
+  setInterval(async () => {
+    if (asking) return;
+    asking = true;
+    const r: Root[] = await Promise.all(settings.roots.map(async (x) => ({ ...x, online: await access(x.path).then(() => true, () => false) })));
+    asking = false;
     const key = JSON.stringify(r);
     if (key !== before) { before = key; send("roots", r); }
   }, 4000);
+  // ménage du cache, une fois l'app ouverte
+  setTimeout(async () => {
+    // laissés par les premières versions du streaming d'anime
+    for (const n of await readdir(cacheDir()).catch(() => [])) if (/^ani-cli-\w+$/.test(n)) await rm(path.join(cacheDir(), n), { recursive: true, force: true }).catch(() => {});
+    await trimTorrents();
+    await trim(path.join(cacheDir(), "comics"), COMICS_MAX);
+  }, 15_000);
 });

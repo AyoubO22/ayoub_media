@@ -71,7 +71,8 @@ export async function probe(file: string): Promise<Probe> {
   if (!p) {
     p = run(["-i", file]).then((r) => parseProbe(r.err));
     probes.set(key, p);
-    p.catch(() => probes.delete(key));
+    // un disque qui se réveille donne une réponse vide : ne pas la retenir
+    p.then((x) => { if (!x.duration && !x.video && !x.audio.length) probes.delete(key); }, () => probes.delete(key));
   }
   return p;
 }
@@ -111,7 +112,7 @@ export async function videoInfo(file: string, caps: { hevc: boolean }): Promise<
 /** Instant de l'image clé qui précède `t` : la copie sans réencodage démarre forcément là. */
 export async function keyframeBefore(file: string, t: number): Promise<number> {
   if (t <= 0) return 0;
-  const r = await run(["-ss", String(t), "-copyts", "-start_at_zero", "-i", file, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "-"]);
+  const r = await run(["-ss", String(t), "-copyts", "-start_at_zero", "-i", file, "-map", "0:V:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "-"]);
   const text = r.out.toString();
   const tb = text.match(/#tb 0: (\d+)\/(\d+)/);
   const pkt = text.match(/^0,\s*(-?\d+),\s*(-?\d+)/m);
@@ -128,7 +129,7 @@ export function stopStream(sid: string) {
 export const stopAllStreams = () => { for (const s of [...streams.keys()]) stopStream(s); };
 
 /** Mp4 fragmenté produit à la volée à partir de l'instant `t`. */
-export function openStream(o: { sid: string; file: string; t: number; audio: number; copy: boolean; hevc: boolean; copyAudio: boolean; mac: boolean }): ReadableStream<Uint8Array> {
+export function openStream(o: { sid: string; file: string; t: number; audio: number; copy: boolean; hevc: boolean; copyAudio: boolean; video: boolean; mac: boolean }): ReadableStream<Uint8Array> {
   stopStream(o.sid);
   const video = o.copy
     ? ["-c:v", "copy", ...(o.hevc ? ["-tag:v", "hvc1"] : [])]
@@ -136,11 +137,15 @@ export function openStream(o: { sid: string; file: string; t: number; audio: num
       ? ["-c:v", "h264_videotoolbox", "-b:v", "8M", "-allow_sw", "1"]
       : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]), "-g", "60"];
   const args = ["-hide_banner", "-nostdin", "-loglevel", "error",
-    // un cheveu après l'image clé, sinon l'arrondi fait partir de la précédente
-    ...(o.t > 0 ? ["-ss", String(o.copy ? o.t + 0.01 : o.t)] : []),
-    "-i", o.file, "-map", "0:v:0?", "-map", `0:a:${o.audio}?`, "-sn", "-dn", "-map_chapters", "-1",
-    ...video, ...(o.copyAudio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]),
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"];
+    // un cheveu après l'image clé, sinon ffmpeg part de la précédente : dans un .mkv, il recule de lui-même de 0,13 s
+    ...(o.t > 0 ? ["-ss", String(o.copy ? o.t + 0.14 : o.t)] : []),
+    // « V » : la pochette d'un audiolivre n'est pas une vidéo, et empêcherait la lecture
+    "-i", o.file, "-map", "0:V:0?", "-map", `0:a:${o.audio}?`, "-sn", "-dn", "-map_chapters", "-1",
+    // recopié à côté d'une image convertie, le son partirait de l'image clé et décalerait tout
+    ...video, ...(o.copyAudio && (o.copy || !o.t) ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]),
+    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    // sans image, aucune image clé ne découpe le son : il n'arriverait qu'une fois tout le fichier converti
+    ...(o.video ? [] : ["-frag_duration", "1000000"]), "-f", "mp4", "pipe:1"];
   const p = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
   streams.set(o.sid, p);
   p.stderr.on("data", (d) => console.error("[ffmpeg]", String(d).trim()));
@@ -158,6 +163,7 @@ export function decodeText(b: Uint8Array): string {
   try { return new TextDecoder("utf-8", { fatal: true }).decode(b); } catch { return new TextDecoder("windows-1252").decode(b); }
 }
 
+const extracting = new Map<string, Promise<string>>();
 /** Sous-titres convertis en WebVTT. Ceux d'un gros .mkv demandent de le lire en entier : on garde le résultat. */
 export async function subtitles(file: string, id: string, cacheDir: string): Promise<string> {
   if (id.startsWith("f")) {
@@ -172,12 +178,20 @@ export async function subtitles(file: string, id: string, cacheDir: string): Pro
   const s = await stat(file);
   const cached = path.join(cacheDir, "subs", `${createHash("sha1").update(`${file}|${s.size}|${s.mtimeMs}|${id}`).digest("hex")}.vtt`);
   try { return await readFile(cached, "utf8"); } catch { /* pas encore extrait */ }
-  const r = await run(["-i", file, "-map", `0:${Number(id.slice(1))}`, "-f", "webvtt", "pipe:1"]);
-  if (r.code !== 0) throw new Error("Impossible d'extraire ces sous-titres.");
-  await mkdir(path.dirname(cached), { recursive: true });
-  await writeFile(`${cached}.tmp`, r.out);
-  await rename(`${cached}.tmp`, cached);
-  return r.out.toString();
+  // le lecteur fermé puis rouvert reprend l'extraction en cours au lieu de relire tout le fichier
+  let job = extracting.get(cached);
+  if (!job) {
+    job = (async () => {
+      const r = await run(["-i", file, "-map", `0:${Number(id.slice(1))}`, "-f", "webvtt", "pipe:1"]);
+      if (r.code !== 0) throw new Error("Impossible d'extraire ces sous-titres.");
+      await mkdir(path.dirname(cached), { recursive: true });
+      await writeFile(`${cached}.tmp`, r.out);
+      await rename(`${cached}.tmp`, cached);
+      return r.out.toString();
+    })().finally(() => extracting.delete(cached));
+    extracting.set(cached, job);
+  }
+  return job;
 }
 
 /** Une image du film au format affiche, quand aucun catalogue n'en a. */

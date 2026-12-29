@@ -75,8 +75,9 @@ export class Releases {
   private told = 0;
   private busy = false;
   private again = false;
+  private forced = new Set<string>();
   private misses = new Map<string, number>();
-  private o: { file: string; items(): Iterable<Item>; settings(): Settings; send(s: Schedules): void; notify(title: string, body: string, item: string): void };
+  private o: { file: string; items(): Iterable<Item>; /** faux si la bibliothèque n'est pas lisible */ ready?(): boolean; settings(): Settings; send(s: Schedules): void; notify(title: string, body: string, item: string): void };
   constructor(o: Releases["o"]) { this.o = o; }
 
   async load() {
@@ -91,24 +92,31 @@ export class Releases {
 
   /** Rafraîchit ce qui est ancien, sans insister auprès des catalogues. */
   async check(force?: string) {
-    if (force) this.misses.delete(force);
+    // disque débranché : aucune fiche visible, mais rien n'est supprimé
+    if (this.o.ready && !this.o.ready()) return;
+    if (force) { this.misses.delete(force); this.forced.add(force); }
     if (this.busy) { this.again = true; return; }
     this.busy = true;
     try {
-      do { this.again = false; await this.pass(force); } while (this.again);
+      do { this.again = false; const now = this.forced; this.forced = new Set(); await this.pass(now); } while (this.again);
     } finally { this.busy = false; }
   }
-  private async pass(force?: string) {
+  private async pass(force: Set<string>) {
     const items = [...this.o.items()].filter((i) => hasEpisodes(i.kind));
     const ids = new Set(items.map((i) => i.id));
     for (const id of Object.keys(this.all)) if (!ids.has(id)) delete this.all[id];
     const due = items.filter((i) => {
-      if (i.id === force) return true;
+      if (force.has(i.id)) return true;
       if (Date.now() - (this.misses.get(i.id) ?? 0) < 12 * HOUR) return false;
       const s = this.all[i.id];
       return !s || s.ref !== refOf(i) || (i.kind === "serie" && s.fr === undefined && Boolean(this.o.settings().tvdbKey)) || Date.now() - s.checked > (s.ended ? WEEK : 12 * HOUR);
     });
-    const put = (i: Item, f: Found | undefined) => { if (f?.eps.length || f?.sequel) this.all[i.id] = { ...f, ref: refOf(i), checked: Date.now() }; else this.misses.set(i.id, Date.now()); };
+    const put = (i: Item, f: Found | undefined) => {
+      // entre le dernier épisode et le mot « fini », AniList ne donne plus aucune date : garder celles qu'on avait
+      const old = this.all[i.id];
+      if (f && old?.ref === refOf(i) && old.eps.some((e) => e.t) && !f.eps.some((e) => e.t)) f = { ...f, eps: old.eps };
+      if (f?.eps.length || f?.sequel) this.all[i.id] = { ...f, ref: refOf(i), checked: Date.now() }; else this.misses.set(i.id, Date.now());
+    };
     const miss = (i: Item, e: unknown) => { this.misses.set(i.id, Date.now() - 11 * HOUR); console.error("[épisodes]", i.title, (e as Error).message); };
 
     const known = (c: string) => due.filter((i) => i.kind === "anime" && i.source?.catalog === c);
@@ -122,7 +130,7 @@ export class Releases {
       }
     }
     for (const i of due.filter((x) => x.kind === "serie")) {
-      try { const id = await tvmazeId(i, this.o.settings()); const k = this.o.settings(); put(i, id ? await tvmazeSchedule(id, k) : undefined); if (k.tvdbKey && this.all[i.id]?.fr === undefined) this.misses.set(i.id, Date.now() - 11 * HOUR); } catch (e) { miss(i, e); }
+      try { const old = this.all[i.id], id = (old?.ref === refOf(i) && old.tvmaze) || await tvmazeId(i, this.o.settings()); const k = this.o.settings(); put(i, id ? { ...await tvmazeSchedule(id, k), tvmaze: id } : undefined); if (k.tvdbKey && this.all[i.id]?.fr === undefined) this.misses.set(i.id, Date.now()); } catch (e) { miss(i, e); }
       this.o.send(this.all);
       await new Promise((r) => setTimeout(r, 700));
     }

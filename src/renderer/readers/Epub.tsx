@@ -60,10 +60,13 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
   useEffect(() => {
     let on = true;
     void (async () => {
-      const data = await (await fetch(fileUrl(item.id, file.id))).arrayBuffer();
+      const got = await fetch(fileUrl(item.id, file.id));
+      if (!got.ok) throw new Error(await got.text());
+      const data = await got.arrayBuffer();
       if (!on) return;
-      const b = ePub(data);
+      const b = ePub();
       book.current = b;
+      await b.open(data, "binary"); // « ready » n'échoue jamais : un fichier abîmé tournerait sans fin
       await b.ready;
       if (!on) return;
       const flat: Chapter[] = [];

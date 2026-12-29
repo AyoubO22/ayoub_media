@@ -120,8 +120,16 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
             };
             player.on(Hls.Events.MEDIA_ATTACHED, () => player.loadSource(remoteUrl));
             player.on(Hls.Events.MANIFEST_PARSED, () => finish());
+            let tries = 0;
+            player.on(Hls.Events.FRAG_BUFFERED, () => { tries = 0; });
             player.on(Hls.Events.ERROR, (_event, data) => {
-              if (data.fatal) finish(new Error(`Flux HLS indisponible (${data.details}).`));
+              if (!data.fatal) return;
+              const why = new Error(`Flux HLS indisponible (${data.details}).`);
+              if (!settled) { finish(why); return; }
+              // coupure en pleine lecture : reprendre où on en était, sinon l'image reste figée
+              if (++tries > 4) setError(why.message);
+              else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) player.recoverMediaError();
+              else window.setTimeout(() => { if (hls.current === player) player.startLoad(); }, 2000 * tries);
             });
             player.attachMedia(v);
           });
