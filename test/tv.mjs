@@ -37,7 +37,11 @@ await writeFile(d("data/settings.json"), JSON.stringify({ libraryDir: d("biblio"
 // backgroundThrottling : une vraie télé n'est jamais cachée par la fenêtre du Mac
 await writeFile(d("tele.cjs"), `const { app, BrowserWindow } = require("electron");
 app.setPath("userData", ${JSON.stringify(d("tele"))});
-app.whenReady().then(() => new BrowserWindow({ width: 1920, height: 1080, useContentSize: true, frame: false, webPreferences: { preload: ${JSON.stringify(d("faux.cjs"))}, contextIsolation: false, sandbox: false, backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required" } }).loadFile(${JSON.stringify(path.resolve("dist-tv/app/index.html"))}));`);
+app.whenReady().then(() => {
+  // sur le wifi d'une maison, une adresse sans appareil échoue en quelques secondes ; en local sur Mac elle reste muette et bloque les connexions suivantes
+  require("electron").session.defaultSession.webRequest.onBeforeRequest({ urls: ["http://*/*"] }, (q, go) => go({ cancel: !q.url.startsWith("http://127.0.0.1:") }));
+  new BrowserWindow({ width: 1920, height: 1080, useContentSize: true, frame: false, webPreferences: { preload: ${JSON.stringify(d("faux.cjs"))}, contextIsolation: false, sandbox: false, backgroundThrottling: false, autoplayPolicy: "no-user-gesture-required" } }).loadFile(${JSON.stringify(path.resolve("dist-tv/app/index.html"))});
+});`);
 await writeFile(d("faux.cjs"), `
 let v, state = "NONE", on = {}, seeking = false;
 const T = window.TV = { log: [], refuse: false, quit: false };
