@@ -685,14 +685,14 @@ const api = {
     // un dossier qui contient déjà une bibliothèque est ouvert tel quel ; sinon on y copie l'actuelle, sans effacer l'ancienne
     const copy = !existsSync(path.join(p, "items")) && existsSync(path.join(from, "items"));
     if (copy) {
-      const bring = async (d: string) => { if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true }); };
-      await bring("sync"); await bring("Z-Library");
+      const bring = async (d: string, force = true) => { if (existsSync(path.join(from, d))) await cp(path.join(from, d), path.join(p, d), { recursive: true, force }); };
+      for (const d of ["covers", "sync", "Z-Library"]) await bring(d);
       // les fiches en dernier et sous un autre nom : une copie interrompue ne passe jamais pour une bibliothèque entière
       const half = path.join(p, "items.copie");
       await rm(half, { recursive: true, force: true });
       await lib.flush();
       await cp(path.join(from, "items"), half, { recursive: true, filter: (f) => !f.endsWith(".tmp") });
-      await bring("covers"); // après les fiches : celles complétées pendant la copie ont déjà leur image
+      await bring("covers", false); // celles arrivées pendant la copie : une fiche citerait une image absente
       await rename(half, path.join(p, "items"));
     }
     await saveSettings({ libraryDir: p });
