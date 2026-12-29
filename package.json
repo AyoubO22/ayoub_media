@@ -35,6 +35,15 @@
       "node_modules/ffmpeg-static/**",
       "out/native/**"
     ],
+    "dmg": {
+      "title": "${productName} ${version}",
+      "iconSize": 128,
+      "iconTextSize": 13,
+      "contents": [
+        { "x": 170, "y": 230, "type": "file" },
+        { "x": 510, "y": 230, "type": "link", "path": "/Applications" }
+      ]
+    },
     "mac": {
       "category": "public.app-category.entertainment",
       "target": [
