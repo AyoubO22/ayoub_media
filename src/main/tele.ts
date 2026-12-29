@@ -74,13 +74,13 @@ const lanAddress = () => {
 
 const TYPES: Record<string, string> = { ".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/iso.segment", ".mp4": "video/mp4", ".vtt": "text/vtt; charset=utf-8", ".html": "text/html; charset=utf-8" };
 
-/** Page invisible, ouverte par WebKit, seul à savoir parler AirPlay. Elle obéit au lecteur d'Ayoub Media. */
+/** Page invisible, ouverte par WebKit, seul à savoir parler AirPlay. Elle obéit au lecteur de Millemedia. */
 const page = (o: { title: string; start: number }) => `<!doctype html><html lang="fr"><meta charset="utf-8"><title>Regarder sur la télé</title>
 <style>html,body{margin:0;background:transparent}video{display:block;width:100vw;height:100vh;opacity:0}</style>
 <video id="v" playsinline muted x-webkit-airplay="allow"></video>
 <script>const O=${JSON.stringify(o).replace(/</g, "\\u003c")},v=document.getElementById('v'),surTele=()=>v.webkitCurrentPlaybackTargetIsWireless;
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),attendre=async(f,ms)=>{const fin=Date.now()+ms;while(!f()&&Date.now()<fin)await pause(100)};
-if(navigator.mediaSession)navigator.mediaSession.metadata=new MediaMetadata({title:O.title,artist:'Ayoub Media'});
+if(navigator.mediaSession)navigator.mediaSession.metadata=new MediaMetadata({title:O.title,artist:'Millemedia'});
 let avant=false,vue=false,change=false,voulu=true;
 const dire=(q='')=>fetch('etat?t='+Math.round(v.currentTime)+'&tele='+(surTele()?1:0)+'&pause='+(v.paused?1:0)+'&change='+(change?1:0)+q,{method:'POST'}).catch(()=>{});
 // une télé repart toujours du début d'un morceau : viser ailleurs bloque la position côté Mac

@@ -43,15 +43,15 @@ jobs:
           CSC_FOR_PULL_REQUEST: "true"
       - name: Signature et puce visée
         run: |
-          APP="$(echo release/mac*/"Ayoub Media.app")"
+          APP="$(echo release/mac*/"Millemedia.app")"
           codesign --verify --deep --strict "$APP"
-          file "$APP/Contents/MacOS/Ayoub Media" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" "$APP/Contents/Resources/app.asar.unpacked/out/native/whisper.node" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 3
+          file "$APP/Contents/MacOS/Millemedia" "$APP/Contents/Resources/app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg" "$APP/Contents/Resources/app.asar.unpacked/out/native/whisper.node" | tee /dev/stderr | grep -c "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}" | grep -qx 3
       - name: Essai de l'app fabriquée
         if: matrix.arch == 'arm64'
         run: |
           npm install --no-save playwright
           mkdir -p shots
-          export APP_BIN="$PWD/release/mac-arm64/Ayoub Media.app/Contents/MacOS/Ayoub Media" SHOTS="$PWD/shots"
+          export APP_BIN="$PWD/release/mac-arm64/Millemedia.app/Contents/MacOS/Millemedia" SHOTS="$PWD/shots"
           RATE=""
           # l'un après l'autre : l'analyse vocale prend toute la machine et fausserait les autres essais
           for p in video lecteurs reste voix; do echo "---- $p"; PART=$p node test/e2e.mjs || RATE="$RATE $p"; done # un échec n'arrête pas les autres
@@ -62,7 +62,7 @@ jobs:
         with: { name: captures, path: shots, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with:
-          name: Ayoub-Media-${{ matrix.arch == 'arm64' && 'puce-Apple' || 'Intel' }}
+          name: Millemedia-${{ matrix.arch == 'arm64' && 'puce-Apple' || 'Intel' }}
           path: release/*.dmg
           if-no-files-found: error
   # main + tous les essais réussis = une release, que l'app installe toute seule
@@ -73,8 +73,8 @@ jobs:
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v5
-        with: { pattern: Ayoub-Media-*, path: dl }
+        with: { pattern: Millemedia-*, path: dl }
       - run: |
-          for n in puce-Apple Intel; do mv dl/Ayoub-Media-$n/*.dmg "Ayoub-Media-$n.dmg"; done
-          gh release create "v$VERSION" Ayoub-Media-*.dmg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ayoub Media $VERSION" --generate-notes
+          for n in puce-Apple Intel; do mv dl/Millemedia-$n/*.dmg "Millemedia-$n.dmg"; done
+          gh release create "v$VERSION" Millemedia-*.dmg --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Millemedia $VERSION" --generate-notes
         env: { GH_TOKEN: "${{ github.token }}" }

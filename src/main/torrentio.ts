@@ -18,7 +18,7 @@ function streamId(item: Item, imdb: string, episode?: number, wanted?: number): 
   return `${imdb}:${season}:${episode ?? file?.episode ?? (item.progress ?? 0) + 1}`;
 }
 
-/** Résout une fiche Ayoub Media vers l'identifiant IMDb attendu par Torrentio. */
+/** Résout une fiche Millemedia vers l'identifiant IMDb attendu par Torrentio. */
 export async function torrentioId(item: Item, tmdbKey: string): Promise<string | undefined> {
   if (item.source?.id.startsWith("tt")) return item.source.id;
   if (!tmdbKey) return undefined;

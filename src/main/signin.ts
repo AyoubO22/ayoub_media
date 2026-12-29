@@ -5,7 +5,7 @@ import { type BrowserWindow as Win, BrowserWindow, session, shell } from "electr
 /** Rend l'adresse de retour, qui commence par `back`, ou null si la fenêtre a été fermée. */
 export function askSignIn(title: string, url: string, back: string, parent?: Win): Promise<string | null> {
   const ses = session.fromPartition(`connexion-${randomUUID()}`);
-  const agent = ses.getUserAgent().replace(/ (Electron|ayoub-media|Ayoub Media|AyoubMedia)\/\S+/gi, "");
+  const agent = ses.getUserAgent().replace(/ (Electron|Millemedia)\/\S+/gi, "");
   ses.setUserAgent(agent);
   ses.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   const w = new BrowserWindow({ width: 520, height: 740, parent, title, backgroundColor: "#ffffff", webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });

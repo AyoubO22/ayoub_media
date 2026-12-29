@@ -13,7 +13,7 @@ import type { UpdateState } from "../shared/types.ts";
 
 const sh = promisify(execFile);
 const REPO = "https://api.github.com/repos/ayoubo22/ayoub_media";
-const APP = "Ayoub Media.app", ID = "com.ayoubo22.ayoubmedia";
+const APP = "Millemedia.app", ID = "com.ayoubo22.millemedia";
 export interface Offer { n: number; version: string; url: string; sha256: string; size: number; /** une release donne le .dmg, une fabrication un .zip qui le contient */ dmg?: boolean }
 
 /** Les versions sont « 2.0.N » (« 1.0.N » avant), N étant le numéro de fabrication sur GitHub : lui seul dit laquelle est la plus récente. */
@@ -32,7 +32,7 @@ const SHA = /^sha256:[0-9a-f]{64}$/;
 export async function findUpdate(key: string, mine: number, arch: string, base = REPO): Promise<Offer | null> {
   let all: any[] = [];
   try { all = await ask(`${base}/releases?per_page=20`, key); } catch (e) { if (!(e instanceof NoAccess)) throw e; }
-  const name = `${arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel"}.dmg`;
+  const name = `${arch === "arm64" ? "Millemedia-puce-Apple" : "Millemedia-Intel"}.dmg`;
   const list = all.filter((r) => !r.draft && !r.prerelease).map((r) => ({ version: String(r.tag_name).replace(/^v/, ""), assets: r.assets as any[] })).map((r) => ({ ...r, n: buildNumber(r.version) })).filter((r) => r.n).sort((a, b) => b.n - a.n);
   if (!list.length) return fromRuns(key, mine, arch, base);
   for (const r of list) {
@@ -44,7 +44,7 @@ export async function findUpdate(key: string, mine: number, arch: string, base =
 }
 /** La plus récente fabrication réussie de main, si elle est plus récente que `mine`. */
 async function fromRuns(key: string, mine: number, arch: string, base: string): Promise<Offer | null> {
-  const name = arch === "arm64" ? "Ayoub-Media-puce-Apple" : "Ayoub-Media-Intel";
+  const name = arch === "arm64" ? "Millemedia-puce-Apple" : "Millemedia-Intel";
   const { workflow_runs: runs } = await ask(`${base}/actions/workflows/mac.yml/runs?branch=main&status=success&per_page=20`, key);
   // jamais une copie du dépôt faite par quelqu'un d'autre
   const own = runs.filter((r: any) => r.conclusion === "success" && r.run_number > mine && r.head_repository?.id === r.repository?.id).sort((a: any, b: any) => b.run_number - a.run_number);
@@ -104,7 +104,7 @@ export class Updater {
     for (const n of await readdir(this.o.dir)) {
       if (buildNumber(n) > mine && existsSync(path.join(this.o.dir, n, APP))) { if (buildNumber(n) > buildNumber(this.ready)) this.ready = n; } else await wipe(path.join(this.o.dir, n));
     }
-    if (this.ready) this.set({ step: "prete", version: this.ready, message: failed ? "macOS a empêché le remplacement. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis redémarre l'app." : undefined });
+    if (this.ready) this.set({ step: "prete", version: this.ready, message: failed ? "macOS a empêché le remplacement. Autorise Millemedia dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis redémarre l'app." : undefined });
   }
   async check() {
     if (this.busy || this.state.step === "impossible") return this.state;
@@ -152,7 +152,7 @@ export class Updater {
       if (existsSync(home)) throw new Error("Une autre app porte déjà ce nom dans Applications.");
       await sh("/usr/bin/ditto", [this.bundle, home]);
     }
-    try { await sh("/usr/bin/xattr", ["-dr", "com.apple.quarantine", home]); } catch (e) { console.error("[maj]", (e as Error).message); throw new Error("macOS a refusé. Autorise Ayoub Media dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis réessaie."); }
+    try { await sh("/usr/bin/xattr", ["-dr", "com.apple.quarantine", home]); } catch (e) { console.error("[maj]", (e as Error).message); throw new Error("macOS a refusé. Autorise Millemedia dans Réglages Système → Confidentialité et sécurité → Gestion des apps, puis réessaie."); }
     spawn("/bin/sh", ["-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2"', "maj", String(process.pid), home], { detached: true, stdio: "ignore" }).unref();
   }
   /** Sort l'app de son image disque, la vérifie, et rend son numéro de version. */

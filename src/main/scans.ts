@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { norm } from "../shared/kinds.ts";
 import type { MediaFile, ScanFound } from "../shared/types.ts";
 
-const BASE = process.env.AYOUB_MEDIA_SCANS || "http://127.0.0.1:4567";
+const BASE = process.env.MILLEMEDIA_SCANS || "http://127.0.0.1:4567";
 const HOME = path.join(os.homedir(), "Suwayomi"), JAR = path.join(HOME, "Suwayomi-Server.jar");
 const IDLE = 15 * 60_000;
 

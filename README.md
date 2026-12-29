@@ -1,4 +1,4 @@
-# Ayoub Media
+# Millemedia
 
 Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, avec tes notes, tes avis et des lecteurs intégrés.
 
@@ -23,7 +23,7 @@ Limites : les livres et vidéos protégés par DRM (Kindle, Apple Books, Netflix
 
 ## Installer
 
-Sur GitHub, onglet **Actions**, ouvre la dernière exécution « App Mac » réussie et télécharge `Ayoub-Media-puce-Apple` (Mac M1 et suivants) ou `Ayoub-Media-Intel`. Ouvre le `.dmg` et glisse l'app dans Applications.
+Sur GitHub, onglet **Actions**, ouvre la dernière exécution « App Mac » réussie et télécharge `Millemedia-puce-Apple` (Mac M1 et suivants) ou `Millemedia-Intel`. Ouvre le `.dmg` et glisse l'app dans Applications.
 
 L'app n'est pas signée par un compte développeur Apple payant : au premier lancement, macOS la bloque. Va dans Réglages Système → Confidentialité et sécurité, puis « Ouvrir quand même ».
 
@@ -39,7 +39,7 @@ npm run dist     # fabriquer le .dmg dans release/
 
 ## Tes données
 
-Une fiche par fichier markdown, dans `~/Ayoub Media` (modifiable dans les Réglages) :
+Une fiche par fichier markdown, dans `~/Millemedia` (modifiable dans les Réglages) :
 
 ```
 items/film/dune.md      en-tête (titre, note, dates, fichiers…) puis ton avis
@@ -49,7 +49,9 @@ sync/…json              calage texte et voix des livres analysés
 
 Les annotations faites dans le livre en 3D restent dans les données de l'app, dans le même dossier que les réglages.
 
-Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Ayoub Media/settings.json`.
+Les clés d'API et la liste des disques sont à part, dans `~/Library/Application Support/Millemedia/settings.json`.
+
+Si tu avais « Ayoub Media », l'ancien nom de l'app, installe Millemedia à la main une première fois : l'ancienne app ne la trouve pas toute seule. Ses réglages sont repris au premier lancement et tes fiches restent dans `~/Ayoub Media`.
 
 ## Développer
 

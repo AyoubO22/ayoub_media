@@ -1,5 +1,5 @@
 // « Regarder sur la télé » : Chromium ne parle pas AirPlay, WebKit si.
-// Rien à voir ici : la page est invisible et le lecteur d'Ayoub Media commande.
+// Rien à voir ici : la page est invisible et le lecteur de Millemedia commande.
 import AppKit
 import WebKit
 
