@@ -1,6 +1,6 @@
 // Mangas (.cbz, .cbr, dossier d'images) et informations contenues dans un .epub.
 import { createHash } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile, utimes } from "node:fs/promises";
 import path from "node:path";
 import yauzl from "yauzl";
 import { IMAGE_EXT, extOf } from "../shared/kinds.ts";
@@ -18,7 +18,7 @@ export function openZip(source: string | Buffer): Promise<Zip> {
       if (err || !zip) return reject(new Error("Archive illisible ou abîmée."));
       const entries = new Map<string, yauzl.Entry>();
       zip.on("entry", (e: yauzl.Entry) => { if (!e.fileName.endsWith("/")) entries.set(e.fileName, e); zip.readEntry(); });
-      zip.on("error", () => reject(new Error("Archive illisible ou abîmée.")));
+      zip.on("error", () => { zip.close(); reject(new Error("Archive illisible ou abîmée.")); });
       zip.on("end", () => resolve({
         names: [...entries.keys()],
         read: (name) => new Promise((ok, no) => {
@@ -74,6 +74,7 @@ async function load(file: string, cacheDir: string): Promise<Comic> {
     for (const _ of files); // l'extraction se fait au fil de l'itération
     await rename(tmp, out);
   }
+  const now = new Date(); await utimes(out, now, now).catch(() => {}); // lue à l'instant : le ménage du cache la garde
   return folder(out);
 }
 
@@ -104,10 +105,12 @@ const xml = (s = "") => s.replace(/<[^>]+>/g, "").replace(/&#(x?)([0-9a-f]+);/gi
   .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&").trim();
 
 const attr = (s: string, a: string) => xml(s.match(new RegExp(`\\s${a}\\s*=\\s*["']([^"']*)["']`))?.[1]);
-const beside = (from: string, href: string) => path.posix.join(path.posix.dirname(from), decodeURIComponent(href));
+/** « 100%.xhtml » n'est pas un nom encodé : on le garde tel quel. */
+const decoded = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+const beside = (from: string, href: string) => path.posix.join(path.posix.dirname(from), decoded(href));
 async function readOpf(zip: Zip) {
   const container = (await zip.read("META-INF/container.xml")).toString();
-  const opf = decodeURIComponent(container.match(/full-path="([^"]+)"/)?.[1] ?? "");
+  const opf = decoded(container.match(/full-path\s*=\s*["']([^"']+)["']/)?.[1] ?? "");
   const text = (await zip.read(opf)).toString();
   return { opf, text, items: [...text.matchAll(/<(?:\w+:)?item\s[^>]*>/gi)].map((m) => m[0]) };
 }
@@ -144,7 +147,19 @@ export function clock(v: string): number {
 }
 
 /** Synchronisation fournie par l'éditeur (« media overlays » d'EPUB 3) ; null s'il n'y en a pas. */
-export async function epubOverlay(file: string): Promise<{ audio: string[]; sections: Record<number, (Omit<Seg, "a"> & { n: number })[]> } | null> {
+export async function epubOverlay(file: string): Promise<Overlay | null> {
+  // demandée à chaque morceau d'audio lu : la dernière est gardée
+  const s = await stat(file), key = `${file}|${s.size}|${s.mtimeMs}`;
+  if (overlay?.key !== key) {
+    const it = { key, value: readOverlay(file) };
+    overlay = it;
+    it.value.catch(() => { if (overlay === it) overlay = null; });
+  }
+  return overlay!.value;
+}
+type Overlay = { audio: string[]; sections: Record<number, (Omit<Seg, "a"> & { n: number })[]> };
+let overlay: { key: string; value: Promise<Overlay | null> } | null = null;
+async function readOverlay(file: string): Promise<Overlay | null> {
   const zip = await openZip(file);
   try {
     const { opf, text, items } = await readOpf(zip);
@@ -165,7 +180,7 @@ export async function epubOverlay(file: string): Promise<{ audio: string[]; sect
         if (index === undefined || !id || !zip.names.includes(name)) continue;
         if (!audio.includes(name)) audio.push(name);
         const end = attr(a, "clipEnd");
-        (sections[index] ??= []).push({ id: decodeURIComponent(id), n: audio.indexOf(name), s: clock(attr(a, "clipBegin") || "0"), e: end ? clock(end) : 1e9 });
+        (sections[index] ??= []).push({ id: decoded(id), n: audio.indexOf(name), s: clock(attr(a, "clipBegin") || "0"), e: end ? clock(end) : 1e9 });
       }
     }
     return audio.length ? { audio, sections } : null;

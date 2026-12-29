@@ -11,10 +11,10 @@ function manifestRoot(manifestUrl: string): string {
   return `${u.origin}${path}`;
 }
 
-function streamId(item: Item, imdb: string, episode?: number): string {
+function streamId(item: Item, imdb: string, episode?: number, wanted?: number): string {
   if (item.kind !== "serie") return imdb;
   const file = item.files.find((f) => f.episode === episode) ?? item.files.find((f) => f.episode !== undefined);
-  const season = file?.season ?? 1;
+  const season = wanted ?? file?.season ?? 1;
   return `${imdb}:${season}:${episode ?? file?.episode ?? (item.progress ?? 0) + 1}`;
 }
 
@@ -29,12 +29,12 @@ export async function torrentioId(item: Item, tmdbKey: string): Promise<string |
   return undefined;
 }
 
-export async function torrentioStreams(item: Item, manifestUrl: string, tmdbKey: string, episode?: number): Promise<TorrentioStream[]> {
+export async function torrentioStreams(item: Item, manifestUrl: string, tmdbKey: string, episode?: number, season?: number): Promise<TorrentioStream[]> {
   if (item.kind !== "film" && item.kind !== "serie") throw new Error("Torrentio est disponible pour les films et séries avec un identifiant IMDb.");
   const imdb = await torrentioId(item, tmdbKey);
   if (!imdb) throw new Error("Cette fiche n'a pas d'identifiant IMDb. Ajoute-la depuis TMDB pour utiliser Torrentio.");
   const type = item.kind === "film" ? "movie" : "series";
-  const url = `${manifestRoot(manifestUrl)}/stream/${type}/${encodeURIComponent(streamId(item, imdb, episode))}.json`;
+  const url = `${manifestRoot(manifestUrl)}/stream/${type}/${encodeURIComponent(streamId(item, imdb, episode, season))}.json`;
   const data = await getJson<{ streams?: TorrentioStream[] }>(url);
   return (data.streams ?? []).filter((s) => /^https?:\/\//i.test(s.url ?? "") || /^[a-f\d]{40}$/i.test(s.infoHash ?? ""));
 }

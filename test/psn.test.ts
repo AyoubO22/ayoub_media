@@ -65,7 +65,7 @@ test("connexion, jeton renouvelé, session expirée, rien de secret pour l'inter
   await assert.rejects(psn.sync(async () => 0), /expiré/);
   assert.match(psn.state.error!, /expiré/);
   await psn.signOut();
-  assert.equal(psn.state.connected, false); assert.equal(await readFile(file, "utf8"), "null");
+  assert.equal(psn.state.connected, false); assert.deepEqual(Object.keys(JSON.parse(await readFile(file, "utf8"))), ["known", "story"]);
 });
 test("numéro du compte Steam", () => {
   assert.equal(steamIdOf(`https://ayoub-media.invalid/steam?openid.claimed_id=${encodeURIComponent("https://steamcommunity.com/openid/id/76561190000000001")}`), "76561190000000001");

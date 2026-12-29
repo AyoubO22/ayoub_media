@@ -28,6 +28,8 @@ export function parse(text: string): Item {
   }
   if (!meta.id || !meta.title || !KINDS.some((k) => k.id === meta.kind)) throw new Error("id, titre ou type manquant");
   const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  // « year: 2010 » écrit à la main, sans guillemets : l'interface attend du texte
+  for (const k of ["year", "creator", "originalTitle", "synopsis", "startedAt", "finishedAt", "platform", "isbn"]) if (typeof meta[k] === "number") meta[k] = String(meta[k]);
   return {
     ...(meta as unknown as Item),
     id: String(meta.id), title: String(meta.title),
@@ -45,8 +47,9 @@ export const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const { compare } = new Intl.Collator("fr", { numeric: true });
 const byOrder = (a: { season?: number; episode?: number; path: string }, b: typeof a) =>
-  (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || a.path.localeCompare(b.path, "fr", { numeric: true });
+  (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0) || compare(a.path, b.path);
 /** Audiolivre découpé avec le numéro de piste en fin de nom (« Title_and_Intro_0 », « Chapter_1_1 ») : l'alphabet mettrait l'intro après les chapitres. */
 export function arrange<T extends { season?: number; episode?: number; path: string }>(files: T[]): T[] {
   const out = [...files].sort(byOrder), audio = out.filter((f) => readerFor(f.path) === "audio");
@@ -75,11 +78,14 @@ export class Library {
     for (const k of KINDS) {
       const dir = path.join(this.dir, "items", k.id);
       await mkdir(dir, { recursive: true });
-      for (const name of await readdir(dir)) {
-        if (!name.endsWith(".md") || name.startsWith(".")) continue;
-        const file = path.join(dir, name);
+      const names = (await readdir(dir)).filter((n) => n.endsWith(".md") && !n.startsWith("."));
+      // lues ensemble : une par une, des centaines de fiches retardent l'ouverture, surtout sur un disque externe
+      const texts = await Promise.all(names.map((n) => readFile(path.join(dir, n), "utf8").catch((e: Error) => e)));
+      for (const [i, name] of names.entries()) {
+        const file = path.join(dir, name), text = texts[i];
         try {
-          const item = parse(await readFile(file, "utf8"));
+          if (text instanceof Error) throw text;
+          const item = parse(text);
           item.files = arrange(item.files);
           // le nom et le dossier du fichier font foi
           item.id = name.slice(0, -3);
@@ -132,30 +138,35 @@ export class Library {
     if (patch.status && patch.status !== before.status) {
       if (patch.status === "encours" && !item.startedAt) item.startedAt = today();
       if (patch.status === "termine" && !item.finishedAt) item.finishedAt = today();
+      // « fini » coché par erreur à l'instant : pas de fausse date au journal
+      if (before.status === "termine" && before.finishedAt === today() && !("finishedAt" in patch)) item.finishedAt = undefined;
     }
     this.items.set(id, item);
     await this.write(item);
-    if (item.kind !== before.kind) await rm(this.fileOf(before), { force: true });
+    if (item.kind !== before.kind) { await this.queue.get(this.fileOf(before))?.catch(() => {}); const cur = this.items.get(id); if (!cur || this.fileOf(cur) !== this.fileOf(before)) await rm(this.fileOf(before), { force: true }); }
     this.onChange({ items: [item] });
     return item;
   }
 
   async remove(id: string) {
     const item = this.get(id);
-    await this.queue.get(this.fileOf(item))?.catch(() => {});
-    await rm(this.fileOf(item), { force: true });
-    if (item.cover) await rm(path.join(this.coversDir, path.basename(item.cover)), { force: true });
+    // retirée d'abord : une position enregistrée pendant l'effacement recréerait le fichier
     this.items.delete(id);
+    await this.queue.get(this.fileOf(item))?.catch(() => {});
+    try { await rm(this.fileOf(item), { force: true }); } catch (e) { this.items.set(id, item); throw e; }
+    if (item.cover) await rm(path.join(this.coversDir, path.basename(item.cover)), { force: true });
     this.onChange({ removed: [id] });
   }
 
   async setCover(id: string, data: Uint8Array): Promise<Item> {
     const ext = imageExt(data);
     if (!ext) throw new Error("Ce fichier n'est pas une image reconnue.");
-    const old = this.get(id).cover;
+    this.get(id);
     const name = `${id}-${Date.now().toString(36)}.${ext}`;
     await mkdir(this.coversDir, { recursive: true });
     await writeFile(path.join(this.coversDir, name), data);
+    if (!this.items.has(id)) await rm(path.join(this.coversDir, name), { force: true }); // supprimée entre-temps
+    const old = this.get(id).cover;
     const item = await this.update(id, { cover: name });
     if (old && old !== name) await rm(path.join(this.coversDir, path.basename(old)), { force: true });
     return item;
@@ -163,8 +174,8 @@ export class Library {
 
   async addFiles(id: string, files: FoundFile[]): Promise<Item> {
     const item = this.get(id);
-    const have = new Set(item.files.map((f) => f.path));
-    const added = files.filter((f) => !have.has(f.path)).map((f) => ({ ...f, id: randomUUID().slice(0, 8) }));
+    const have = new Set(item.files.map((f) => f.path.normalize()));
+    const added = files.filter((f) => !have.has(f.path.normalize())).map((f) => ({ ...f, id: randomUUID().slice(0, 8) }));
     return this.update(id, { files: arrange([...item.files, ...added]) });
   }
 
@@ -179,7 +190,8 @@ export class Library {
     const doneCount = files.filter((f) => f.position?.done).length;
     if (item.status === "envie" || item.status === "pause") patch.status = "encours";
     if (["serie", "anime", "manga"].includes(item.kind)) patch.progress = Math.max(item.progress ?? 0, !reach?.rank ? doneCount : done ? reach.rank : 0);
-    if (item.kind === "livre" && files.length === 1 && pos.total > 1 && !pos.loc) {
+    // les secondes d'un audiolivre ne sont pas des pages
+    if (item.kind === "livre" && files.length === 1 && pos.total > 1 && !pos.loc && readerFor(old.path) !== "audio") {
       patch.progress = Math.round(pos.value);
       patch.total ??= item.total ?? pos.total;
     }
@@ -201,9 +213,11 @@ export class Library {
       const f = this.get(id).files.find((x) => x.id === fileId);
       return this.savePosition(id, fileId, { value: f?.position?.value ?? 0, total: f?.position?.total ?? 0, loc: f?.position?.loc, done: true }, reach);
     }
-    const files = this.get(id).files.map((f) => (f.id === fileId ? { ...f, position: undefined } : f));
-    if (reach?.rank) return this.update(id, { files, progress: Math.min(this.get(id).progress ?? 0, reach.rank - 1) });
-    return this.update(id, { files, progress: files.filter((f) => f.position?.done).length });
+    const item = this.get(id), files = item.files.map((f) => (f.id === fileId ? { ...f, position: undefined } : f));
+    // coché par erreur à l'instant : la fiche n'est plus « finie » non plus
+    const undo: Partial<Item> = item.status === "termine" && item.finishedAt === today() ? { status: "encours" } : {};
+    if (reach?.rank) return this.update(id, { ...undo, files, progress: Math.min(item.progress ?? 0, reach.rank - 1) });
+    return this.update(id, { ...undo, files, progress: files.filter((f) => f.position?.done).length });
   }
 
   /** Le disque a changé de nom ou de place : on remplace le début des chemins. */
@@ -211,7 +225,9 @@ export class Library {
   /** Change les chemins qui le demandent. Un fichier déjà rattaché à sa nouvelle place rejoint l'ancien, qui garde son avancement. */
   async repath(next: (p: string) => string | null): Promise<number> {
     let n = 0;
-    for (const item of [...this.items.values()]) {
+    for (const id of [...this.items.keys()]) {
+      const item = this.items.get(id); // relue : elle a pu changer, ou disparaître, pendant l'écriture des autres
+      if (!item) continue;
       const to = item.files.map((f) => next(f.path));
       if (!to.some(Boolean)) continue;
       const moved = item.files.flatMap((f, i) => (to[i] ? [{ ...f, path: to[i]! }] : []));

@@ -35,7 +35,8 @@ export function readerFor(path: string): ReaderType {
   if (e === "epub") return "epub";
   if (COMIC_EXT.has(e)) return "comic";
   // un dossier d'images n'a pas d'extension
-  return e === "" ? "comic" : "external";
+  // (« Chapitre 12.5 » en est un aussi)
+  return e === "" || /^\d+$/.test(e) ? "comic" : "external";
 }
 
 /** Le fichier à ouvrir quand on clique sur « Reprendre ». */

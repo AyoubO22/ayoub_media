@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Item, Kind, Status } from "../shared/types.ts";
 import { openZip } from "./archive.ts";
 import { steamCover } from "./catalogs.ts";
+import { decodeText } from "./ffmpeg.ts";
 import { getJson } from "./http.ts";
 
 export type Entry = Partial<Item> & { title: string; kind: Kind; image?: string; /** vient de MyAnimeList */ my?: boolean };
@@ -115,7 +116,7 @@ const COLS: Record<string, string[]> = {
   kind: ["type", "kind", "title type", "catégorie", "categorie"],
 };
 const KIND_WORDS: [RegExp, Kind][] = [
-  [/anime/i, "anime"], [/manga/i, "manga"], [/s[ée]rie|\btv/i, "serie"], [/film|movie/i, "film"], [/livre|book/i, "livre"], [/jeu|game/i, "jeu"],
+  [/anime/i, "anime"], [/manga/i, "manga"], [/film|movie/i, "film"], [/s[ée]rie|\btv/i, "serie"], [/livre|book/i, "livre"], [/jeu|game/i, "jeu"],
 ];
 function generic(rows: Row[], fallback: Kind): Entry[] {
   const heads = Object.keys(rows[0] ?? {});
@@ -147,11 +148,11 @@ export async function readImport(name: string, buf: Buffer, fallback: Kind): Pro
   if (buf.toString("latin1", 0, 4) === "PK\x03\x04") {
     const zip = await openZip(buf);
     const files = new Map<string, Row[]>();
-    for (const n of zip.names) if (!n.includes("deleted/") && !n.includes("lists/") && n.endsWith(".csv")) files.set(path.basename(n), objects((await zip.read(n)).toString()));
+    for (const n of zip.names) if (!/(^|\/)(deleted|orphaned|likes|lists)\//.test(n) && n.endsWith(".csv")) files.set(path.basename(n), objects((await zip.read(n)).toString()));
     if (!files.has("watched.csv") && !files.has("diary.csv")) throw new Error("Ce zip ne ressemble pas à un export Letterboxd.");
     return done("Letterboxd", letterboxd(files));
   }
-  const s = buf.toString("utf8");
+  const s = decodeText(buf); // Excel enregistre souvent en Windows-1252
   if (/<myanimelist>/.test(s.slice(0, 5000))) return done("MyAnimeList", myAnimeList(s));
   const rows = objects(s);
   const heads = Object.keys(rows[0] ?? {});
@@ -185,7 +186,7 @@ export async function steamLibrary(key: string, user: string): Promise<Entry[]> 
   const p = new URLSearchParams({ key, steamid: id, include_appinfo: "1", include_played_free_games: "1" });
   const games = (await getJson(`https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?${p}`)).response?.games;
   if (!games?.length) throw new Error("Steam ne renvoie aucun jeu : dans Steam, ouvre Modifier le profil, Confidentialité, puis mets « Détails des jeux » sur Public.");
-  return games.map((g: any): Entry => ({
+  return games.filter((g: any) => g.name).map((g: any): Entry => ({
     kind: "jeu", title: g.name.replace(/[™®]/g, "").trim(), steamId: String(g.appid), platform: "PC (Steam)", image: steamCover(g.appid),
     status: "envie", progress: g.playtime_forever ? Math.round(g.playtime_forever / 6) / 10 : undefined,
     source: { catalog: "steam", id: String(g.appid), url: `https://store.steampowered.com/app/${g.appid}/` },

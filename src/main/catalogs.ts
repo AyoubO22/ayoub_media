@@ -83,12 +83,14 @@ const ANILIST = `query($q:String,$t:MediaType){Page(perPage:20){media(search:$q,
 /** Les fiches exactes à partir des numéros MyAnimeList : un titre confond facilement deux saisons. */
 export async function fromMal(ids: string[], type: "ANIME" | "MANGA"): Promise<Map<string, CatalogResult>> {
   const all = new Map<string, CatalogResult>();
-  for (let k = 0; k < ids.length; k += 50) {
+  let off = false;
+  for (let k = 0; k < ids.length && !off; k += 50) {
     if (k) await new Promise((r) => setTimeout(r, 2100));
+    // un lot refusé ne fait pas perdre les autres ; sans réseau, inutile d'insister
     const data = await getJson("https://graphql.anilist.co", {
       method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ query: `query($ids:[Int],$t:MediaType){Page(perPage:50){media(idMal_in:$ids,type:$t)${MEDIA}}}`, variables: { ids: ids.slice(k, k + 50).map(Number), t: type } }),
-    });
+    }).catch((e: Error) => { off = /^Pas de réponse/.test(e.message); if (ids.length <= 50 || (off && !all.size)) throw e; console.error("[catalogue]", e.message); return {}; });
     for (const m of data.data?.Page?.media ?? []) all.set(String(m.idMal), anilistItem(m, type));
   }
   return all;
@@ -176,15 +178,16 @@ async function games(q: string): Promise<CatalogResult[]> {
 }
 let twitch = { id: "", value: "", expires: 0 };
 async function igdb(q: string, k: Keys): Promise<CatalogResult[]> {
-  if (twitch.id !== k.igdbId || twitch.expires < Date.now() + 60_000) {
+  const who = `${k.igdbId}|${k.igdbSecret}`;
+  if (twitch.id !== who || twitch.expires < Date.now() + 60_000) {
     const p = new URLSearchParams({ client_id: k.igdbId, client_secret: k.igdbSecret, grant_type: "client_credentials" });
     const t = await getJson("https://id.twitch.tv/oauth2/token", { method: "POST", body: p });
-    twitch = { id: k.igdbId, value: t.access_token, expires: Date.now() + t.expires_in * 1000 };
+    twitch = { id: who, value: t.access_token, expires: Date.now() + t.expires_in * 1000 };
   }
   const games = await getJson<any[]>("https://api.igdb.com/v4/games", {
     method: "POST", headers: { "Client-ID": k.igdbId, Authorization: `Bearer ${twitch.value}`, "Content-Type": "text/plain" },
     body: `search "${q.replace(/["\\]/g, "")}"; fields name,first_release_date,cover.image_id,summary,url,genres.name,involved_companies.developer,involved_companies.company.name; where version_parent = null; limit 20;`,
-  });
+  }).catch((e: Error) => { if (/refuse l'accès/.test(e.message)) twitch.expires = 0; throw e; });
   return games.map((g) => ({
     catalog: "igdb", id: String(g.id), title: g.name, year: g.first_release_date ? String(new Date(g.first_release_date * 1000).getUTCFullYear()) : undefined,
     creator: (g.involved_companies ?? []).filter((c: any) => c.developer).map((c: any) => c.company?.name).join(", "),
@@ -234,8 +237,10 @@ export function bestMatch(results: CatalogResult[], title: string, year?: string
   const same = results.filter((r) => [r.title, r.originalTitle].some((t) => {
     if (!t) return false;
     const n = norm(t);
-    return n === want || (want.length >= 5 && n.length >= 5 && (n.startsWith(`${want} `) || want.startsWith(`${n} `)));
-  })).sort((a, b) => Number(norm(b.title) === want || norm(b.originalTitle ?? "") === want) - Number(norm(a.title) === want || norm(a.originalTitle ?? "") === want));
+    // « God of War » n'est pas « God of War III »
+    const more = n.startsWith(`${want} `) ? n.slice(want.length + 1) : want.startsWith(`${n} `) ? want.slice(n.length + 1) : "";
+    return n === want || (want.length >= 5 && n.length >= 5 && more !== "" && (!/^(\d+|[ivx]+)\b/.test(more) || Math.abs(+more - +(r.year ?? 0)) <= 1)); // « Hunter x Hunter (2011) »
+  })).sort((a, b) => Number(norm(b.title) === want || norm(b.originalTitle ?? "") === want) - Number(norm(a.title) === want || norm(a.originalTitle ?? "") === want) || (year ? Number(b.year === year) - Number(a.year === year) : 0));
   if (!year) return same[0];
   return same.find((r) => r.year && Math.abs(Number(r.year) - Number(year)) <= 1) ?? same.find((r) => !r.year);
 }

@@ -12,11 +12,11 @@ import { showPane } from "./Prefs.tsx";
 /** L'épisode à regarder ensuite : son numéro, son rang dans la liste et son nom. */
 function useNext(item: Item) {
   const { schedule } = useStore();
-  if (item.kind === "film") return { label: "", rank: 0, n: undefined };
+  if (item.kind === "film") return { label: "", rank: 0, n: undefined, s: undefined };
   const s = schedule(item), now = Date.now();
-  if (!s?.eps.length) { const n = (item.progress ?? 0) + 1; return item.total && n > item.total ? null : { label: `Épisode ${n}`, rank: n, n }; }
+  if (!s?.eps.length) { const n = (item.progress ?? 0) + 1; return item.total && n > item.total ? null : { label: `Épisode ${n}`, rank: n, n, s: undefined }; }
   const f = follow(item, s, now);
-  return f.next && out(f.next, now) ? { label: code(f.next, s), rank: f.seen + 1, n: f.next.n } : null;
+  return f.next && out(f.next, now) ? { label: code(f.next, s), rank: f.seen + 1, n: f.next.n, s: f.next.s } : null;
 }
 
 /** Les plateformes officielles qui ont ce titre. */
@@ -55,7 +55,7 @@ export function TorrentioDialog({ item, onClose }: { item: Item; onClose(): void
   const search = async () => {
     setBusy(true);
     setError("");
-    const result = await run(api.torrentioStreams(item.id, next?.n));
+    const result = await run(api.torrentioStreams(item.id, next?.n, next?.s));
     setBusy(false);
     if (result) setStreams(result);
     else setError("Impossible de récupérer les flux Torrentio.");
@@ -63,7 +63,7 @@ export function TorrentioDialog({ item, onClose }: { item: Item; onClose(): void
   };
   const start = (stream: NonNullable<typeof streams>[number]) => {
     if (!stream.url) return;
-    play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio", ...(item.kind === "serie" ? { season: item.files.find((f) => f.episode === next?.n)?.season ?? item.files.find((f) => f.episode !== undefined)?.season ?? 1, episode: next?.n } : {}) } });
+    play({ item: item.id, file: "torrentio", remoteUrl: stream.url, remoteHls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url), remoteFile: { id: "torrentio", path: "torrentio.mp4", label: stream.title || stream.name || "Torrentio", ...(item.kind === "serie" ? { season: next?.s ?? item.files.find((f) => f.episode === next?.n)?.season ?? item.files.find((f) => f.episode !== undefined)?.season ?? 1, episode: next?.n } : {}) } });
     onClose();
   };
   // une rubrique par qualité, dans l'ordre reçu

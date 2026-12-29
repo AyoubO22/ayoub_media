@@ -66,10 +66,13 @@ function Reader() {
   const real = playing && byId.get(playing.item), scan = real?.scan;
   const item = real && playing?.chapters ? { ...real, files: playing.chapters.map((c) => (c.path === scan?.chapter ? { ...c, position: scan.position } : c)) } : real;
   const file = item?.files.find((f) => f.id === playing!.file) ?? playing?.remoteFile;
+  // fichier retiré pendant la lecture : sans lecteur à fermer, l'app resterait figée
+  const lost = Boolean(playing && !file);
+  useEffect(() => { if (!lost) return; const t = setTimeout(() => play(null), 1000); return () => clearTimeout(t); }, [lost, play]);
   if (!playing || !item || !file) return null;
   const type = readerFor(file.path);
   const i = item.files.indexOf(file);
-  const next = item.files[i + 1];
+  const next = i < 0 ? undefined : item.files[i + 1]; // un flux en ligne n'a pas de suite sur le disque
   const props = { item, file, remoteUrl: playing.remoteUrl, remoteSubtitle: playing.remoteSubtitle, remoteReferer: playing.remoteReferer, remoteOrigin: playing.remoteOrigin, remoteHls: playing.remoteHls, onClose: () => play(null), onNext: next && readerFor(next.path) === type ? () => play({ item: item.id, file: next.id }) : undefined };
   const manga = type === "comic" || (type === "pdf" && item.kind === "manga");
   if (type === "external") return <External onOpen={() => { play(null); void run(api.openExternal(item.id, file.id)); }} />;
@@ -136,7 +139,7 @@ function Shell() {
         <Side />
         <main>
           <Top />
-          {libraryError ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
+          {libraryError && view !== "reglages" ? <div className="empty"><h1>Bibliothèque introuvable</h1><p>{libraryError}</p><button className="primary" onClick={async () => { await run(api.reload()); await refresh(); }}>Réessayer</button></div>
             : query.trim() || view === "accueil" ? <Home /> : view === "journal" ? <Journal /> : view === "stats" ? <Stats /> : view === "disques" ? <Disks /> : view === "reglages" ? <Prefs /> : <Shelf key={view} kind={view} />}
         </main>
         <Panel />

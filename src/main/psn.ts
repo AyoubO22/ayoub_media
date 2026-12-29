@@ -74,6 +74,8 @@ const lost = "Ta session PlayStation a expiré. Reconnecte-toi.";
 export class Psn {
   busy = false;
   private saved: Saved | null = null;
+  /** gardé après une déconnexion, sans aucun jeton : une fiche supprimée ne doit pas revenir à la reconnexion */
+  private past: Pick<Saved, "known" | "story"> | null = null;
   private error = "";
   private file: string;
   private auth: string;
@@ -92,7 +94,7 @@ export class Psn {
     return { connected: Boolean(s), busy: this.busy, error: this.error || undefined, name: s?.name, level: s?.level, trophies: s?.trophies, games: s?.games, last: s?.last };
   }
   private tell() { this.changed(this.state); }
-  async load() { try { this.saved = JSON.parse(await readFile(this.file, "utf8")); } catch { this.saved = null; } this.tell(); }
+  async load() { try { const d = JSON.parse(await readFile(this.file, "utf8")); if (d?.refresh) this.saved = d; else this.past = d; } catch { this.saved = null; } this.tell(); }
   private async keep() {
     await mkdir(path.dirname(this.file), { recursive: true });
     await writeFile(`${this.file}.tmp`, JSON.stringify(this.saved), { mode: 0o600 });
@@ -117,15 +119,15 @@ export class Psn {
   async signIn(callback: string) {
     const code = new URL(callback).searchParams.get("code");
     if (!code) throw new Error("Sony n'a pas confirmé la connexion. Réessaie.");
-    const old = this.saved;
+    const old = this.saved ?? this.past;
     const t = await this.tokens({ code, redirect_uri: `${SCHEME}://redirect`, grant_type: "authorization_code", token_format: "jwt" });
     if (!t) throw new Error("Sony n'a pas confirmé la connexion. Réessaie.");
-    this.saved = { name: "PlayStation", known: [], story: old?.story ?? {}, ...t };
+    this.saved = { name: "PlayStation", known: old?.known ?? [], story: old?.story ?? {}, ...t };
     this.error = "";
     await this.keep();
     this.tell();
   }
-  async signOut() { this.saved = null; this.error = ""; await writeFile(this.file, "null", { mode: 0o600 }); this.tell(); }
+  async signOut() { if (this.saved) this.past = { known: this.saved.known, story: this.saved.story }; this.saved = null; this.error = ""; await writeFile(this.file, JSON.stringify(this.past), { mode: 0o600 }); this.tell(); }
 
   private async tokens(form: Record<string, string>) {
     const r = await fetch(`${this.auth}/token`, { method: "POST", headers: { authorization: `Basic ${BASIC}`, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(20_000) });

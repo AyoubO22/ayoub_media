@@ -6,6 +6,7 @@ import { mkdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import { ffmpegPath, parseProbe, run } from "./ffmpeg.ts";
 
 export interface Cue { start: number; end: number; text: string }
@@ -154,7 +155,7 @@ export async function prepare(c: Work, src: CastSource, o: CastOptions, progress
   const surround = channels > 2 && track ? { codec: track.codec === "ac3" ? "ac-3" : "ec-3", channels } : undefined;
   const hls = (name: string) => ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "event", "-hls_flags", "temp_file", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", `${name}.mp4`, "-hls_segment_filename", path.join(c.dir, `${name}%05d.m4s`), path.join(c.dir, `${name}.m3u8`)];
   const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-y", ...first, ...(src.audioUrl ? input(src.audioUrl, /\.m3u8(?:$|[?#])/i.test(src.audioUrl)) : []),
-    "-map", "0:v:0", "-map", audio, "-sn", "-dn", "-map_chapters", "-1",
+    "-map", "0:V:0", "-map", audio, "-sn", "-dn", "-map_chapters", "-1",
     ...(copy ? ["-c:v", "copy", ...(p.video.codec === "hevc" ? ["-tag:v", "hvc1"] : [])]
       : ["-vf", "scale='min(1920,iw)':-2", "-pix_fmt", "yuv420p", "-c:v", "h264_videotoolbox", "-b:v", "10M", "-allow_sw", "1", "-force_key_frames", "expr:gte(t,n_forced*6)"]),
     "-c:a", "aac", "-ac", "2", "-b:a", "256k", ...hls("v"),
@@ -259,7 +260,8 @@ export async function startCast(src: CastSource, o: CastOptions, env: { helper: 
       stat(full).then(({ size }) => {
         res.writeHead(200, { ...headers, "Content-Length": size });
         if (req.method === "HEAD") { res.end(); return; }
-        createReadStream(full).on("error", () => res.destroy()).pipe(res);
+        // la télé abandonne souvent un morceau en route : sans cela, le fichier resterait ouvert
+        pipeline(createReadStream(full), res, () => {});
       }, missing);
     });
     c.server = server;
