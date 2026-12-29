@@ -103,6 +103,7 @@ export async function videoInfo(file: string, caps: { hevc: boolean }): Promise<
     audio: p.audio,
     subs: [...side.map((s, i): SubTrack => ({ index: i, id: `f${s.path}`, lang: s.lang, title: s.title, codec: extOf(s.path), isDefault: false, text: true })), ...p.subs],
     hasVideo: Boolean(v),
+    image: v,
     direct: container && okVideo && okAudio,
     // seuls h264 8 bits et hevc se rangent sans risque dans un mp4 fragmenté
     copyVideo: !v || (v.codec === "h264" && !v.tenBit) || (v.codec === "hevc" && caps.hevc),

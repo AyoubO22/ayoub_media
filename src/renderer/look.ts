@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { calm } from "./motion.ts";
+import { api } from "./api.ts";
 
 export const PALETTES = { rouge: "Rouge", peche: "Pêche", orange: "Orange", jaune: "Jaune", vert: "Vert", turquoise: "Turquoise", bleu: "Bleu", lilas: "Lilas", rose: "Rose", graphite: "Graphite" };
 export type Palette = keyof typeof PALETTES;
 export const palette = (): Palette => { const p = localStorage.getItem("palette"); return p && p in PALETTES ? (p as Palette) : "rouge"; };
-export function paint(p: Palette) { localStorage.setItem("palette", p); document.documentElement.dataset.palette = p; }
+export function paint(p: Palette) { localStorage.setItem("palette", p); document.documentElement.dataset.palette = p; void api.setLook(p).catch(() => {}); }
 
 const STOPS = [0, 0.3, 0.5, 0.72, 1];
 const place = (t: number) => { const i = Math.max(1, STOPS.findIndex((s) => s >= Math.min(1, t))); return [i, (Math.min(1, Math.max(0, t)) - STOPS[i - 1]) / (STOPS[i] - STOPS[i - 1])] as const; };

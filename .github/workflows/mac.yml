@@ -56,6 +56,7 @@ jobs:
           # l'un après l'autre : l'analyse vocale prend toute la machine et fausserait les autres essais
           for p in video lecteurs reste voix; do echo "---- $p"; PART=$p node test/e2e.mjs || RATE="$RATE $p"; done # un échec n'arrête pas les autres
           node test/maj.mjs || RATE="$RATE maj"
+          npm run tv && node test/tv.mjs || RATE="$RATE tv"
           test -z "$RATE" || { echo "Échecs :$RATE"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.arch == 'arm64'

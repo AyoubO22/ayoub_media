@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { CircleUser, ExternalLink, FolderOpen, Globe, LibraryBig, SlidersHorizontal, Trophy } from "lucide-react";
 import type { Kind, Settings, UpdateState } from "../../shared/types.ts";
+import type { TvStatus } from "../../shared/tv.ts";
 import { KINDS } from "../../shared/kinds.ts";
 import { COUNTRIES } from "../../shared/platforms.ts";
 import { Platforms } from "./Online.tsx";
@@ -78,6 +79,7 @@ export function Prefs() {
         </section>
       </>}
       {at === "comptes" && <>
+        <SamsungTv />
         <Playstation />
         <section>
           <h2>Steam</h2>
@@ -150,6 +152,25 @@ function Swatches() {
   const [on, set] = useState(palette);
   return <div className="swatches" role="group" aria-label="Couleur">{(Object.keys(PALETTES) as Palette[]).map((p) => <button key={p} data-palette={p} aria-pressed={p === on} onClick={() => { paint(p); set(p); }}><span aria-hidden="true" />{PALETTES[p]}</button>)}</div>;
 }
+/** L'app Millemedia de la télé : la laisser trouver ce Mac, et les télés déjà acceptées. */
+function SamsungTv() {
+  const { tv, setTv, run } = useStore();
+  if (!tv) return null;
+  const act = async (p: Promise<TvStatus>) => { const s = await run(p); if (s) setTv(s); };
+  return (
+    <section>
+      <h2>Télé Samsung</h2>
+      <div className="group">
+        <Row title="Autoriser l'app de la télé" help="L'app Millemedia de la télé lit tes films, séries et anime sur ce Mac. Laisse-le allumé et sur le même réseau, avec l'app ouverte."><button aria-label={tv.on ? "Ne plus autoriser l'app de la télé" : "Autoriser l'app de la télé"} onClick={() => void act(api.tvSwitch(!tv.on))}>{tv.on ? "Désactiver" : "Activer"}</button></Row>
+        {tv.on && <Row title="Adresse de ce Mac" help="À taper sur la télé seulement si elle ne trouve pas le Mac toute seule."><code>{tv.address || "Pas de réseau"}</code></Row>}
+        {tv.tvs.map((t) => <Row key={t.id} title={t.name}><button className="link" aria-label={`Oublier ${t.name}`} onClick={() => void act(api.tvForget(t.id))}>Oublier</button></Row>)}
+        {tv.on && !tv.tvs.length && <div className="foot"><p>Ouvre Millemedia sur ta télé : un code s'affichera ici et sur la télé.</p></div>}
+        {tv.error && <p className="foot error">{tv.error}</p>}
+      </div>
+    </section>
+  );
+}
+
 function Playstation() {
   const { psn, run, toast } = useStore();
   const [code, setCode] = useState("");

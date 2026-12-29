@@ -113,6 +113,10 @@ export interface Settings {
   torrentioManifestUrl: string;
   /** clé GitHub en lecture seule, pour les mises à jour */
   updateKey: string;
+  /** l'app Samsung peut chercher ce Mac */
+  tvOn: boolean;
+  /** télés acceptées ; `key` est une empreinte */
+  tvs: { id: string; name: string; key: string }[];
 }
 export interface Place { site: string; url: string; free?: boolean; paid?: boolean; /** le lien n'est pas la page du titre : la recherche de la plateforme, ou la liste de TMDB */ via?: "recherche" | "liste"; /** disponibilité inconnue */ maybe?: boolean; /** le lien mène droit à cet épisode */ episode?: number }
 export interface Online { places: Place[]; all: string; country: string; failed: boolean }
@@ -162,6 +166,7 @@ export interface VideoInfo {
   direct: boolean;
   /** l'image peut être copiée sans réencodage */
   copyVideo: boolean;
+  image?: { codec: string; tenBit: boolean };
 }
 
 export interface Chapter { start: number; title: string }

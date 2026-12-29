@@ -57,6 +57,14 @@ export function bookProgress(item: Item) {
   // plusieurs formats du même texte (pdf et epub) : le plus avancé compte
   return { read: Math.max(0, ...text.map(share)), listened: mean(audio) };
 }
+/** Part déjà vue ou lue, de 0 à 1. */
+export function progressOf(item: Item): number {
+  if (item.kind === "livre" && item.files.some((f) => f.position)) { const b = bookProgress(item); return Math.max(b.read, b.listened); }
+  if (item.total && item.progress && item.kind !== "jeu") return Math.min(1, item.progress / item.total);
+  const f = item.files.length === 1 ? item.files[0].position : undefined;
+  if (f?.total) return f.done ? 1 : Math.min(1, f.value / f.total);
+  return item.files.length > 1 ? item.files.filter((x) => x.position?.done).length / item.files.length : 0;
+}
 export const totalTime = (m?: Record<string, number>) => Object.values(m ?? {}).reduce((a, b) => a + b, 0);
 
 export const norm = (s: string) =>

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, session, shell } from "electron";
 import { createReadStream, existsSync } from "node:fs";
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -8,7 +8,9 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AudioPart, CatalogResult, FilePosition, FoundGroup, Item, Kind, Root, Settings, ZlibBook, Scan } from "../shared/types.ts";
-import { IMAGE_EXT, KINDS, STATUSES, extOf, nextFile, norm, readerFor, statusLabel } from "../shared/kinds.ts";
+import { IMAGE_EXT, KINDS, STATUSES, extOf, nextFile, norm, progressOf, readerFor, statusLabel } from "../shared/kinds.ts";
+import { cap, lang2, names } from "../shared/langs.ts";
+import { parseVtt } from "../renderer/readers/vtt.ts";
 import { Library, today } from "./library.ts";
 import { groupFiles, walk } from "./scan.ts";
 import { bestMatch, details, fromMal, search } from "./catalogs.ts";
@@ -36,8 +38,11 @@ import { downloadZlib, searchZlib } from "./zlib.ts";
 import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
 import type { TorrentAsk, TorrentEngine } from "./torrents.ts";
 import { trim } from "./cache.ts";
+import { byteRange } from "./range.ts";
+import { homeAddress, TvServer } from "./samsung.ts";
+import { TV_PORT, type TvItem, type TvStatus } from "../shared/tv.ts";
 import { torrentResponse } from "./torrent-response.ts";
-import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSource } from "./tele.ts";
+import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSource, type CastSubs } from "./tele.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -72,7 +77,7 @@ async function loadSettings() {
   // les fiches restent où elles sont : les déplacer casserait les chemins qu'elles contiennent
   const home = app.getPath("home"), old = path.join(home, OLD_NAME);
   const base: Settings = {
-    libraryDir: existsSync(old) ? old : path.join(home, "Millemedia"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", torrentioManifestUrl: TORRENTIO_MANIFEST, updateKey: "",
+    libraryDir: existsSync(old) ? old : path.join(home, "Millemedia"), roots: [], theme: "auto", tmdbKey: "", tvdbKey: "", tvdbPin: "", igdbId: "", igdbSecret: "", steamKey: "", steamUser: "", openSubtitlesKey: "", audioLang: "", subLang: "fre", platforms: [], country: "", torrentioManifestUrl: TORRENTIO_MANIFEST, updateKey: "", tvOn: false, tvs: [],
   };
   let saved: Partial<Settings> = {};
   try { saved = JSON.parse(await readFile(settingsFile(), "utf8")); } catch (e) {
@@ -140,7 +145,7 @@ async function openLibrary() {
   await lib?.flush();
   // remplacée une fois lue : à moitié chargée, elle ferait oublier les épisodes et revenir des jeux en double
   const next = new Library(settings.libraryDir);
-  next.onChange = (c) => send("items", c);
+  next.onChange = (c) => { send("items", c); tellTv(); };
   const error = await loadLibrary(next);
   lib = next;
   libraryError = error;
@@ -373,6 +378,75 @@ async function importEntries(list: Entry[]) {
 }
 
 // ---------- PlayStation ----------
+// ---------- l'app des télés Samsung ----------
+let palette = "rouge";
+const thumbs = new Map<string, { type: string; data: Uint8Array }>();
+/** La vidéo que le lecteur du Mac a confiée à la télé, et l'instant qu'elle a atteint. */
+let lent: { item: string; file: string; at: number; gone?: NodeJS.Timeout } | null = null;
+let kept = { file: "", at: 0, value: 0 }, awake = -1, sleepy: NodeJS.Timeout | undefined;
+const tv: TvServer = new TvServer({
+  linked: () => settings.tvs,
+  async link(t) { await saveSettings({ tvs: [...settings.tvs, t] }); },
+  changed() {
+    send("tv", tvStatus());
+    if (!lent) return;
+    clearTimeout(lent.gone);
+    // une coupure de quelques secondes se répare seule
+    if (!tv.live) lent.gone = setTimeout(() => { if (lent) { const time = lent.at; lent = null; send("tele", { state: "end", time, error: "La télé ne répond plus." }); } }, 10_000);
+  },
+  library: () => ({
+    look: { palette, theme: nativeTheme.shouldUseDarkColors ? "dark" : "light" },
+    items: libraryError ? [] : [...lib.items.values()].flatMap((i): TvItem[] => {
+      const files = ["film", "serie", "anime"].includes(i.kind) ? i.files.filter((f) => readerFor(f.path) === "video") : [];
+      if (!files.length) return [];
+      return [{
+        id: i.id, kind: i.kind, title: i.title, by: i.creator, year: i.year, text: i.synopsis, cover: i.cover, status: i.status, fav: i.favorite, rating: i.rating,
+        added: i.addedAt, used: files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), ""), part: progressOf(i), next: nextFile({ ...i, files }).id,
+        files: files.map((f) => ({ id: f.id, label: f.label, season: f.season, at: f.position?.value, total: f.position?.total, done: f.position?.done })),
+      }];
+    }),
+  }),
+  async cover(name, soft) {
+    const id = `${soft}${name}`, max = soft ? 20 : 440, old = thumbs.get(id);
+    if (old) return old;
+    const data = await readFile(path.join(lib.coversDir, name)), img = nativeImage.createFromBuffer(data), { width } = img.getSize();
+    // les formats que macOS ne sait pas réduire passent tels quels
+    const c = img.isEmpty() ? { type: MIME[extOf(name)] ?? "image/jpeg", data: new Uint8Array(data) } : { type: "image/jpeg", data: new Uint8Array((width > max ? img.resize({ width: max, quality: "good" }) : img).toJPEG(84)) };
+    thumbs.set(id, c);
+    if (thumbs.size > 300) thumbs.delete(thumbs.keys().next().value!);
+    return c;
+  },
+  path: filePath,
+  info: (file) => ff.videoInfo(file, { hevc: true }),
+  resume(item, file) { const p = lib.get(item).files.find((f) => f.id === file)?.position; return p && !p.done && p.value > 5 ? p.value : 0; },
+  langs: () => ({ audio: settings.audioLang, sub: settings.subLang, online: Boolean(settings.openSubtitlesKey && lang2(settings.subLang)) }),
+  cues: async (item, file, sub) => parseVtt(await ff.subtitles(await filePath(item, file), sub, cacheDir())),
+  async search(item, file, asked) {
+    const lang = lang2(settings.subLang), p = await api.findSubtitle(item, file, lang, asked);
+    return p ? { id: p.id, name: `${cap(names.of(lang)!)}, OpenSubtitles` } : null;
+  },
+  state(s) {
+    if (s.at >= 5 && s.total && Math.abs(s.at - kept.value) >= 1 && (s.end || s.paused || s.file !== kept.file || Date.now() - kept.at > 10_000)) {
+      kept = { file: s.file, at: Date.now(), value: s.at };
+      void Promise.resolve(api.savePosition(s.item, s.file, { value: Math.round(s.at), total: Math.round(s.total), done: s.at / s.total > 0.92 })).catch((e) => console.error("[tv]", (e as Error).message));
+    }
+    // un Mac qui s'endort couperait le film
+    clearTimeout(sleepy);
+    const rest = () => { if (awake >= 0) powerSaveBlocker.stop(awake); awake = -1; };
+    if (s.end || s.paused) rest(); else { if (awake < 0) awake = powerSaveBlocker.start("prevent-app-suspension"); sleepy = setTimeout(rest, 60_000); }
+    if (!lent || lent.item !== s.item || lent.file !== s.file) return;
+    lent.at = s.at;
+    send("tele", s.end ? { state: "end", time: s.at, error: s.error } : { state: "play", time: s.at, tv: true, paused: s.paused });
+    if (s.end) lent = null;
+  },
+  get tmp() { return path.join(cacheDir(), "tmp"); },
+});
+const tvStatus = (): TvStatus => ({ on: tv.on, address: homeAddress(), live: tv.live, call: tv.call, error: tv.error, tvs: settings.tvs.map(({ id, name }) => ({ id, name })) });
+/** La bibliothèque ou les couleurs ont changé : la télé relit, une seule fois pour une rafale de changements. */
+let telling: NodeJS.Timeout | undefined;
+const tellTv = () => { clearTimeout(telling); if (tv.live) telling = setTimeout(() => tv.order({ a: "relire" }, true), 1500); };
+nativeTheme.on("updated", tellTv);
+
 const psn = new Psn(path.join(app.getPath("userData"), "playstation.json"), (s) => send("psn", s), process.env.MILLEMEDIA_PSN, () => vault);
 async function storePsn(games: PsnGame[], known: Set<string>) {
   const mine = [...lib.items.values()].filter((i) => i.kind === "jeu");
@@ -733,6 +807,13 @@ const api = {
   stopStream: (sid: string) => ff.stopStream(sid),
   /** Envoie la vidéo ouverte à la télé, d'où qu'elle vienne : disque, ani-cli ou Torrentio. */
   async castStart(id: string, fileId: string, o: CastOptions, remoteUrl?: string) {
+    // l'app Samsung est ouverte : elle lit le fichier elle-même, sans rien préparer
+    if (!remoteUrl && tv.live) {
+      lent = { item: id, file: fileId, at: o.start };
+      send("tele", { state: "prepare", progress: 0 });
+      tv.order({ a: "lire", item: id, file: fileId, at: o.start, audio: o.audio, cues: o.subs.cues, name: o.subs.name });
+      return;
+    }
     if (process.platform !== "darwin") throw new Error("La télé n'est disponible que sur Mac.");
     const me = ++castTurn;
     let src: CastSource;
@@ -754,10 +835,32 @@ const api = {
       send("tele", s);
     } });
   },
-  castStop() { castTurn++; return stopCast(); },
-  castSubs,
-  castPlay: (on: boolean) => orderCast({ a: on ? "play" : "pause" }),
-  castSeek: (t: number) => orderCast({ a: "aller", t }),
+  castStop() {
+    castTurn++;
+    if (!lent) return stopCast();
+    const { at } = lent;
+    lent = null;
+    tv.order({ a: "stop" });
+    return at;
+  },
+  castSubs: (s: CastSubs) => (lent ? tv.order({ a: "titres", cues: s.cues, name: s.name }) : castSubs(s)),
+  castPlay: (on: boolean) => (lent ? tv.order({ a: on ? "play" : "pause" }) : orderCast({ a: on ? "play" : "pause" })),
+  castSeek: (t: number) => (lent ? tv.order({ a: "aller", at: t }) : orderCast({ a: "aller", t })),
+  tvStatus: () => tvStatus(),
+  /** Laisse ou non les télés Samsung trouver ce Mac. */
+  async tvSwitch(on: boolean) {
+    if (on) await tv.start(Number(process.env.MILLEMEDIA_TV) || TV_PORT); else await tv.stop();
+    await saveSettings({ tvOn: on });
+    return tvStatus();
+  },
+  async tvAnswer(yes: boolean) { await tv.accept(yes); return tvStatus(); },
+  async tvForget(id: string) {
+    await saveSettings({ tvs: settings.tvs.filter((t) => t.id !== id) });
+    await tv.forgot();
+    return tvStatus();
+  },
+  /** La couleur choisie dans l'app, reprise par la télé. */
+  setLook(p: string) { palette = p; tellTv(); },
   /** Ouvre la liste des télés au-dessus du bouton, donné par son centre dans la page. */
   castPick(x: number, y: number) {
     if (!win) return;
@@ -822,18 +925,15 @@ const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-sr
 async function sendFile(file: string, req: Request, headers: Record<string, string> = {}): Promise<Response> {
   const { size } = await stat(file);
   const h: Record<string, string> = { "Content-Type": MIME[extOf(file)] ?? "application/octet-stream", "Accept-Ranges": "bytes", ...headers };
-  const m = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
-  let start = 0, end = size - 1;
-  if (m && (m[1] || m[2])) {
-    if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(end, +m[2]); } else start = Math.max(0, size - +m[2]);
-    if (start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
-    h["Content-Range"] = `bytes ${start}-${end}/${size}`;
-  }
+  const r = byteRange(req.headers.get("range"), size);
+  if (!r) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+  const { start, end, part } = r;
+  if (part) h["Content-Range"] = `bytes ${start}-${end}/${size}`;
   h["Content-Length"] = String(size ? end - start + 1 : 0);
-  if (req.method === "HEAD" || !size) return new Response(null, { status: m ? 206 : 200, headers: h });
+  if (req.method === "HEAD" || !size) return new Response(null, { status: part ? 206 : 200, headers: h });
   const s = createReadStream(file, { start, end });
   s.on("error", (e) => console.error("[lecture]", e.message)); // disque débranché en pleine lecture
-  return new Response(Readable.toWeb(s) as ReadableStream, { status: m ? 206 : 200, headers: h });
+  return new Response(Readable.toWeb(s) as ReadableStream, { status: part ? 206 : 200, headers: h });
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -987,7 +1087,7 @@ app.on("before-quit", (e) => {
   sync.stop();
   if (flushed || !lib) return;
   e.preventDefault();
-  void Promise.all([lib.flush(), saving.catch(() => {}), soon(stopCast()), torrentEngine && soon(torrentEngine.closeAll())]).then(() => { flushed = true; app.quit(); });
+  void Promise.all([lib.flush(), saving.catch(() => {}), soon(stopCast()), soon(tv.stop()), torrentEngine && soon(torrentEngine.closeAll())]).then(() => { flushed = true; app.quit(); });
 });
 
 void app.whenReady().then(async () => {
@@ -1003,6 +1103,7 @@ void app.whenReady().then(async () => {
     try { return { ok: await (api as Record<string, (...a: any[]) => unknown>)[name](...args) }; } catch (err) { return { error: (err as Error).message }; }
   });
   menu();
+  if (settings.tvOn) await tv.start(Number(process.env.MILLEMEDIA_TV) || TV_PORT).catch((e) => console.error("[tv]", (e as Error).message));
   started = true;
   createWindow();
   await releases.load();
