@@ -81,9 +81,11 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
       // le sommaire donne ses adresses depuis son propre dossier
       const nav: string = b.packaging.navPath || b.packaging.ncxPath || "";
       const from = (href: string) => {
-        if (!nav.includes("/")) return href;
-        const u = new URL(href, `http://livre/${nav}`), to = decodeURI(u.pathname.slice(1));
-        return b.spine.get(to) ? to + u.hash : href;
+        if (!href || !nav.includes("/")) return href;
+        try {
+          const u = new URL(href, `http://livre/${nav}`), to = decodeURI(u.pathname.slice(1));
+          return b.spine.get(to) ? to + u.hash : href;
+        } catch { return href; } // un lien mal écrit n'empêche pas de lire le livre
       };
       b.spine.each((s: { href?: string; linear?: boolean }) => { if (!s.href) s.linear = false; }); // chapitre absent du livre : il bloquerait le découpage
       const flat: Chapter[] = [];
@@ -117,7 +119,8 @@ export default function EpubReader({ item, file, onClose, onNext }: ReaderProps)
     if (!b) return;
     cfi.current = at.cfi;
     setSection(at.section);
-    if (!split.current || part.current) return; // place inconnue tant que le livre n'est pas découpé
+    if (part.current) return;
+    if (!split.current) { save.current({ value: old?.value ?? 0, total: 100, loc: at.cfi, done: false }); return; } // place inconnue tant que le livre n'est pas découpé
     const p = at.end ? 100 : b.locations.percentageFromCfi(at.cfi) * 100;
     setPct(p);
     save.current({ value: Math.round(p * 10) / 10, total: 100, loc: at.cfi, done: at.end });
