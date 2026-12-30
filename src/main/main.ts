@@ -30,7 +30,8 @@ import { Psn, SCHEME, statusOf, titleKey, type PsnGame } from "./psn.ts";
 import { askSignIn } from "./signin.ts";
 import { Releases } from "./releases.ts";
 import { tvdbCheck } from "./tvdb.ts";
-import { rankOf } from "../shared/episodes.ts";
+import { code, follow as whereIAm, out, rankOf, upNext } from "../shared/episodes.ts";
+import { fluxLine } from "../shared/flux.ts";
 import type { BookText } from "../shared/sync.ts";
 import * as ff from "./ffmpeg.ts";
 import { findMoved } from "./moved.ts";
@@ -39,10 +40,10 @@ import { TORRENTIO_MANIFEST, torrentioStreams } from "./torrentio.ts";
 import type { TorrentAsk, TorrentEngine } from "./torrents.ts";
 import { trim } from "./cache.ts";
 import { byteRange } from "./range.ts";
-import { homeAddress, TvServer } from "./samsung.ts";
-import { TV_PORT, type TvItem, type TvStatus } from "../shared/tv.ts";
+import { homeAddress, TvServer, type TvSource } from "./samsung.ts";
+import { CHOICE, TV_PORT, type TvFlux, type TvItem, type TvStatus } from "../shared/tv.ts";
 import { torrentResponse } from "./torrent-response.ts";
-import { castSubs, orderCast, startCast, stopCast, type CastOptions, type CastSource, type CastSubs } from "./tele.ts";
+import { castSubs, inputs, orderCast, startCast, stopCast, type CastOptions, type CastSource, type CastSubs } from "./tele.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ui = path.join(here, "../renderer");
@@ -109,6 +110,8 @@ async function saveSettings(patch: Partial<Settings>) {
 // ---------- état ----------
 let lib: Library;
 let win: BrowserWindow | null = null;
+/** Comme un lecteur vidéo, pas comme une page web : sinon Electron bloque un référent en https vers un lien en http, et les sites qui ne disent rien des autres origines. */
+const AS_SITE = { mode: "no-cors", referrerPolicy: "unsafe-url" } as const;
 const remoteStreams = new Map<string, { url: string; referer?: string; origin?: string; audio?: string; subtitle?: string; hls?: boolean }>();
 let torrentEngine: TorrentEngine | null = null;
 const getTorrentEngine = async () => {
@@ -384,6 +387,82 @@ const thumbs = new Map<string, { type: string; data: Uint8Array }>();
 /** La vidéo que le lecteur du Mac a confiée à la télé, et l'instant qu'elle a atteint. */
 let lent: { item: string; file: string; at: number; gone?: NodeJS.Timeout } | null = null;
 let kept = { file: "", at: 0, value: 0 }, awake = -1, sleepy: NodeJS.Timeout | undefined;
+/** L'épisode de chaque flux proposé. */
+const fluxEpisode = new Map<string, { s?: number; n?: number }>();
+/** L'épisode de chaque lien ani-cli ouvert dans le lecteur du Mac. */
+const fluxAni = new Map<string, number>();
+/** Les liens d'ani-cli déjà trouvés : la télé redemande la vidéo quand elle échoue, et reprend celle du Mac. */
+const aniLinks = new Map<string, { token: string; at: number }>();
+const fluxSources = new Map<string, Promise<TvSource>>();
+/** Le torrent que la télé regarde : fermer le lecteur du Mac ne doit pas l'arrêter. */
+let tvTorrent = "";
+/** Le lecteur du Mac est ouvert derrière la télé : il reprendra le torrent. */
+let macWaits = false;
+async function aniStream(id: string, n: number) {
+  const key = `${id}~${n}`, old = aniLinks.get(key);
+  // ces liens finissent par expirer
+  if (old && Date.now() - old.at < 3_600_000) return old.token;
+  const r = await streamWithAniCli(lib.get(id).title, n), token = randomUUID();
+  remoteStreams.set(token, { url: r.video, referer: r.referer, origin: r.origin, audio: r.audio, subtitle: r.subtitle, hls: r.hls });
+  aniLinks.set(key, { token, at: Date.now() });
+  return token;
+}
+const aniNumber = (file: string) => Number(file.match(/^flux~ani~(\d{1,5})$/)?.[1] ?? 0);
+const fluxToken = async (id: string, file: string) => (aniNumber(file) ? aniStream(id, aniNumber(file)) : file.replace(/^flux~jeton~/, ""));
+const fluxAt = (file: string) => (aniNumber(file) ? { n: aniNumber(file) } : fluxEpisode.get(file.replace(/^flux~jeton~/, "")) ?? {}) as { s?: number; n?: number };
+const fluxPosition = (i: Item, e: { s?: number; n?: number }) => (i.flux && i.flux.s === e.s && i.flux.n === e.n ? i.flux.position : undefined);
+/** Le prochain épisode ; tout vu, on propose de revoir le dernier, ou le premier d'une série finie. */
+function fluxNext(i: Item) {
+  const sch = releases.of(i), next = upNext(i, sch, Date.now());
+  if (next) return next;
+  const k = sch && i.status !== "termine" ? Math.max(0, whereIAm(i, sch, Date.now()).seen - 1) : 0, e = sch?.eps[k];
+  return { label: e ? code(e, sch!) : "Épisode 1", rank: k + 1, n: e?.n ?? 1, s: e?.s };
+}
+function tvFlux(i: Item): TvFlux {
+  const next = fluxNext(i), ani = i.kind === "anime", p = fluxPosition(i, ani ? { n: next.rank } : { s: next.s, n: next.n });
+  return { id: ani ? `flux~ani~${next.rank}` : CHOICE, label: next.label, at: p?.value, total: p?.total, done: p?.done, last: releases.of(i)?.eps.filter((e) => out(e, Date.now())).length ?? i.total ?? 0 };
+}
+/** Un flux pour la télé : tel quel quand elle peut le lire, sinon par ffmpeg. */
+async function fluxSource(id: string, file: string): Promise<TvSource> {
+  const token = await fluxToken(id, file), torrent = torrents.has(token);
+  if (torrent) tvTorrent = token;
+  const old = fluxSources.get(token);
+  if (old) return old;
+  const job = (async (): Promise<TvSource> => {
+    const s = remoteStreams.get(token);
+    if (!torrent && !s) throw new Error("Ce flux n'est plus disponible. Choisis-en un autre.");
+    const name = torrent ? (await openTorrent(token)).file.name : new URL(s!.url).pathname;
+    const { first, sound } = inputs(torrent ? { url: await torrentRelay(token) } : { url: s!.url, referer: s!.referer, origin: s!.origin, audioUrl: s!.audio, hls: s!.hls });
+    const p = ff.parseProbe((await ff.run(first)).err), v = p.video;
+    if (!v) throw new Error("Ce flux ne répond pas. Choisis-en un autre, ou réessaie dans un instant.");
+    const copy = (v.codec === "h264" && !v.tenBit) || v.codec === "hevc";
+    return {
+      name, input: first, sound,
+      // les sous-titres rangés dans un flux demanderaient de le télécharger en entier
+      info: { duration: p.duration, audio: p.audio, subs: s?.subtitle ? [{ index: 0, id: "remote", lang: "eng", title: "ani-cli", codec: "webvtt", isDefault: false, text: true }] : [], hasVideo: true, image: v, direct: false, copyVideo: copy },
+      ...(torrent || !(s!.hls || s!.audio) ? { reply: (method: string, range?: string) => handle(new Request(`app://local/${torrent ? "torrent" : "remote"}/${token}`, { method, headers: range ? { range } : {} })) } : {}),
+    };
+  })();
+  fluxSources.set(token, job);
+  // un échec n'est pas retenu, et un lien d'ani-cli qui ne répond pas est cherché à nouveau
+  job.catch(() => { fluxSources.delete(token); aniLinks.delete(`${id}~${aniNumber(file)}`); });
+  return job;
+}
+/** Où j'en suis dans un flux : il n'a pas de fichier, la fiche le retient elle-même. */
+async function saveFlux(id: string, file: string, pos: Omit<FilePosition, "at">) {
+  const item = lib.get(id), e = fluxAt(file), sch = releases.of(item);
+  await lib.update(id, { flux: { ...e, position: { ...pos, at: new Date().toISOString() } }, ...(item.status === "envie" || item.status === "pause" ? { status: "encours" as const } : {}) });
+  if (!pos.done) return;
+  if (item.kind === "film") { if (item.status !== "termine") await lib.update(id, { status: "termine" }); return; }
+  const rank = item.kind === "anime" || !sch ? e.n ?? 0 : rankOf(sch, e.s, e.n);
+  if (rank > (item.progress ?? 0)) await api.seen(id, rank);
+}
+/** La télé a fini avec son torrent. */
+function freeTorrent() {
+  if (!tvTorrent) return;
+  tvTorrent = "";
+  if (!macWaits && torrentEngine) void torrentEngine.stop().then(trimTorrents);
+}
 const tv: TvServer = new TvServer({
   linked: () => settings.tvs,
   async link(t) { await saveSettings({ tvs: [...settings.tvs, t] }); },
@@ -398,11 +477,12 @@ const tv: TvServer = new TvServer({
     look: { palette, theme: nativeTheme.shouldUseDarkColors ? "dark" : "light" },
     items: libraryError ? [] : [...lib.items.values()].flatMap((i): TvItem[] => {
       const files = ["film", "serie", "anime"].includes(i.kind) ? i.files.filter((f) => readerFor(f.path) === "video") : [];
-      if (!files.length) return [];
+      if (!["film", "serie", "anime"].includes(i.kind)) return [];
+      const flux = tvFlux(i), pos = i.flux?.position;
       return [{
         id: i.id, kind: i.kind, title: i.title, by: i.creator, year: i.year, text: i.synopsis, cover: i.cover, status: i.status, fav: i.favorite, rating: i.rating,
-        added: i.addedAt, used: files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), ""), part: progressOf(i), next: nextFile({ ...i, files }).id,
-        files: files.map((f) => ({ id: f.id, label: f.label, season: f.season, at: f.position?.value, total: f.position?.total, done: f.position?.done })),
+        added: i.addedAt, used: files.reduce((m, f) => (f.position && f.position.at > m ? f.position.at : m), pos?.at ?? ""), part: i.kind === "film" && !files.length && pos?.total ? Math.min(1, pos.done ? 1 : pos.value / pos.total) : progressOf(i), next: files.length ? nextFile({ ...i, files }).id : flux.id, flux,
+        files: files.length ? files.map((f) => ({ id: f.id, label: f.label, season: f.season, at: f.position?.value, total: f.position?.total, done: f.position?.done })) : [flux],
       }];
     }),
   }),
@@ -416,24 +496,41 @@ const tv: TvServer = new TvServer({
     if (thumbs.size > 300) thumbs.delete(thumbs.keys().next().value!);
     return c;
   },
-  path: filePath,
-  info: (file) => ff.videoInfo(file, { hevc: true }),
-  resume(item, file) { const p = lib.get(item).files.find((f) => f.id === file)?.position; return p && !p.done && p.value > 5 ? p.value : 0; },
+  async source(item, file) {
+    if (file.startsWith("flux~")) return fluxSource(item, file);
+    const f = await filePath(item, file);
+    return { name: f, file: f, info: await ff.videoInfo(f, { hevc: true }), input: ["-i", f] };
+  },
+  async streams(id) {
+    const { n, s } = fluxNext(lib.get(id));
+    // au-delà, la liste ne se parcourt plus avec une télécommande
+    return (await api.torrentioStreams(id, n, s)).slice(0, 80).map((x) => ({ id: `flux~jeton~${x.url.split("/").at(-1)}`, ...fluxLine(x) }));
+  },
+  resume(item, file) { const i = lib.get(item), p = file.startsWith("flux~") ? fluxPosition(i, fluxAt(file)) : i.files.find((f) => f.id === file)?.position; return p && !p.done && p.value > 5 ? p.value : 0; },
   langs: () => ({ audio: settings.audioLang, sub: settings.subLang, online: Boolean(settings.openSubtitlesKey && lang2(settings.subLang)) }),
-  cues: async (item, file, sub) => parseVtt(await ff.subtitles(await filePath(item, file), sub, cacheDir())),
+  async cues(item, file, sub) {
+    if (!file.startsWith("flux~")) return parseVtt(await ff.subtitles(await filePath(item, file), sub, cacheDir()));
+    if (sub !== "remote") return parseVtt(await api.remoteSubtitleFile(sub));
+    const s = remoteStreams.get(await fluxToken(item, file));
+    if (!s?.subtitle) throw new Error("Ces sous-titres ne sont plus disponibles.");
+    return parseVtt(await api.remoteSubtitle(s.subtitle, s.referer, s.origin));
+  },
   async search(item, file, asked) {
-    const lang = lang2(settings.subLang), p = await api.findSubtitle(item, file, lang, asked);
+    const lang = lang2(settings.subLang), e = fluxAt(file), p = await (file.startsWith("flux~") ? api.findRemoteSubtitle(item, e.s, e.n, lang, asked) : api.findSubtitle(item, file, lang, asked));
     return p ? { id: p.id, name: `${cap(names.of(lang)!)}, OpenSubtitles` } : null;
   },
   state(s) {
     if (s.at >= 5 && s.total && Math.abs(s.at - kept.value) >= 1 && (s.end || s.paused || s.file !== kept.file || Date.now() - kept.at > 10_000)) {
       kept = { file: s.file, at: Date.now(), value: s.at };
-      void Promise.resolve(api.savePosition(s.item, s.file, { value: Math.round(s.at), total: Math.round(s.total), done: s.at / s.total > 0.92 })).catch((e) => console.error("[tv]", (e as Error).message));
+      const p = { value: Math.round(s.at), total: Math.round(s.total), done: s.at / s.total > 0.92 };
+      void Promise.resolve(s.file.startsWith("flux~") ? saveFlux(s.item, s.file, p) : api.savePosition(s.item, s.file, p)).catch((e) => console.error("[tv]", (e as Error).message));
     }
     // un Mac qui s'endort couperait le film
     clearTimeout(sleepy);
     const rest = () => { if (awake >= 0) powerSaveBlocker.stop(awake); awake = -1; };
-    if (s.end || s.paused) rest(); else { if (awake < 0) awake = powerSaveBlocker.start("prevent-app-suspension"); sleepy = setTimeout(rest, 60_000); }
+    if (s.end || s.paused) rest(); else if (awake < 0) awake = powerSaveBlocker.start("prevent-app-suspension");
+    // une télé éteinte ne dit pas au revoir
+    if (s.end) { if (s.file === `flux~jeton~${tvTorrent}`) freeTorrent(); } else sleepy = setTimeout(() => { rest(); freeTorrent(); }, 60_000);
     if (!lent || lent.item !== s.item || lent.file !== s.file) return;
     lent.at = s.at;
     send("tele", s.end ? { state: "end", time: s.at, error: s.error } : { state: "play", time: s.at, tv: true, paused: s.paused });
@@ -661,9 +758,10 @@ const api = {
     if (item.kind !== "anime") throw new Error("ani-cli est réservé aux fiches anime.");
     const file = fileId ? item.files.find((f) => f.id === fileId) : nextFile(item);
     const episode = file?.episode ?? (item.progress ?? 0) + 1;
-    const resolved = await streamWithAniCli(item.title, episode);
-    const token = randomUUID();
-    remoteStreams.set(token, { url: resolved.video, referer: resolved.referer, origin: resolved.origin, audio: resolved.audio, subtitle: resolved.subtitle, hls: resolved.hls });
+    // demandé sur le Mac : toujours un lien neuf
+    aniLinks.delete(`${id}~${episode}`);
+    const token = await aniStream(id, episode), resolved = remoteStreams.get(token)!;
+    fluxAni.set(token, episode);
     // Le fichier existant sert uniquement de contexte pour le lecteur et le suivi de position.
     // Si la fiche n'en a pas, le renderer crée un fichier de session éphémère.
     return { item: id, file: file?.id, episode, url: `app://local/remote/${token}`, subtitle: resolved.subtitle, referer: resolved.referer, origin: resolved.origin, hls: resolved.hls };
@@ -694,6 +792,7 @@ const api = {
     const playable = [];
     for (const stream of streams) {
       const token = randomUUID();
+      fluxEpisode.set(token, { s: season, n: episode });
       if (stream.url) {
         remoteStreams.set(token, { url: stream.url, hls: /mpegurl|\.m3u8(?:$|\?)/i.test(stream.url) });
         playable.push({ ...stream, url: `app://local/remote/${token}`, sourceUrl: stream.url });
@@ -807,11 +906,15 @@ const api = {
   stopStream: (sid: string) => ff.stopStream(sid),
   /** Envoie la vidéo ouverte à la télé, d'où qu'elle vienne : disque, ani-cli ou Torrentio. */
   async castStart(id: string, fileId: string, o: CastOptions, remoteUrl?: string) {
-    // l'app Samsung est ouverte : elle lit le fichier elle-même, sans rien préparer
-    if (!remoteUrl && tv.live) {
-      lent = { item: id, file: fileId, at: o.start };
+    // l'app Samsung est ouverte : elle lit la vidéo elle-même, sans rien préparer
+    if (tv.live) {
+      const token = remoteUrl && new URL(remoteUrl).pathname.split("/")[2], ani = token && fluxAni.get(token);
+      const file = !token ? fileId : ani ? `flux~ani~${ani}` : `flux~jeton~${token}`;
+      lent = { item: id, file, at: o.start };
+      macWaits = Boolean(token);
       send("tele", { state: "prepare", progress: 0 });
-      tv.order({ a: "lire", item: id, file: fileId, at: o.start, audio: o.audio, cues: o.subs.cues, name: o.subs.name });
+      // le lecteur du Mac ne connaît pas les pistes d'un flux : la télé choisit d'après les réglages
+      tv.order({ a: "lire", item: id, file, at: o.start, audio: token ? undefined : o.audio, cues: o.subs.cues, name: o.subs.name });
       return;
     }
     if (process.platform !== "darwin") throw new Error("La télé n'est disponible que sur Mac.");
@@ -873,7 +976,7 @@ const api = {
     const headers: Record<string, string> = {};
     if (referer && /^https?:\/\//i.test(referer)) headers.Referer = referer;
     if (origin && /^https?:\/\//i.test(origin)) headers.Origin = origin;
-    const r = await net.fetch(url, { headers });
+    const r = await net.fetch(url, { headers, ...AS_SITE });
     if (!r.ok) throw new Error(`Sous-titres indisponibles (${r.status}).`);
     return r.text();
   },
@@ -907,7 +1010,8 @@ const api = {
   releaseFiles() {
     castTurn++; void stopCast(); // d'abord la télé : sinon ffmpeg redemande le torrent, qui repart seul
     closeComics();
-    if (torrentEngine) void torrentEngine.stop().then(trimTorrents);
+    macWaits = false;
+    if (torrentEngine && !tvTorrent) void torrentEngine.stop().then(trimTorrents);
   },
   fullscreen: (on: boolean) => win?.setFullScreen(on),
 };
@@ -984,7 +1088,7 @@ async function handle(req: Request): Promise<Response> {
         for (const h of ["host", "origin", "referer"]) headers.delete(h);
         if (source.referer) headers.set("Referer", source.referer);
         if (source.origin) headers.set("Origin", source.origin);
-        const r = await net.fetch(targetUrl.href, { method: req.method, headers });
+        const r = await net.fetch(targetUrl.href, { method: req.method, headers, ...AS_SITE });
         if (!r.ok) return new Response(`Le serveur vidéo a répondu ${r.status}.`, { status: r.status, headers: { "Cache-Control": "no-store" } });
         const type = r.headers.get("content-type") ?? "";
         if (/mpegurl/i.test(type) || /\.m3u8(?:$|\?)/i.test(targetUrl.href)) {

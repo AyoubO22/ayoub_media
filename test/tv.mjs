@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { promisify } from "node:util";
 const require = createRequire(import.meta.url), { _electron } = require("playwright"), run = promisify(execFile);
 const ff = (...a) => run(require("ffmpeg-static"), ["-hide_banner", "-loglevel", "error", "-y", ...a]);
@@ -24,6 +25,21 @@ await Promise.all([
   // image illisible sur une télé
   ff(...src(40), ...tone(40, 440), ...x264, "-pix_fmt", "yuv420p10le", "-c:a", "aac", d("v/dix.mkv")),
 ]);
+// un anime en ligne : un lien que le site refuse sans son référent, comme ceux d'ani-cli
+await Promise.all([[1, 40], [2, 8]].map(async ([n, s]) => { await mkdir(d(`ani${n}`)); await ff(...src(s), ...tone(s, 440), ...x264, "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0", d(`ani${n}/i.m3u8`)); }));
+let streams = [];
+const site = http.createServer((q, r) => {
+  const u = new URL(q.url, "http://x").pathname;
+  if (u.startsWith("/stream/movie/")) return r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ streams }));
+  if (q.headers.referer !== "https://exemple.test/") return r.writeHead(403).end();
+  if (u === "/en.vtt") return r.writeHead(200, { "content-type": "text/vtt" }).end("WEBVTT\n\n00:00:00.000 --> 00:09:00.000\nEnglish line\n");
+  readFile(d(u)).then((b) => r.writeHead(200, { "content-type": u.endsWith("m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t" }).end(b), () => r.writeHead(404).end());
+});
+await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
+site.unref();
+const web = `http://127.0.0.1:${site.address().port}`;
+await mkdir(d("bin"));
+await writeFile(d("bin/ani-cli"), `#!/bin/sh\nl="${web}/ani$4/i.m3u8"\necho "$4" >> "${d("appels")}"\nprintf "All links:\\n1080 >$l|https://exemple.test/|https://exemple.test|1|\\nSelected link:\\n$l\\nAudio:\\n\\nSubtitles:\\n${web}/en.vtt\\n"\n`, { mode: 0o755 });
 const fiche = async (kind, id, title, files, more = "") => {
   await mkdir(d("biblio/items", kind), { recursive: true });
   await writeFile(d("biblio/items", kind, `${id}.md`), `---\nid: "${id}"\ntitle: "${title}"\nkind: "${kind}"\nstatus: "envie"\n${more}addedAt: "2026-12-28T10:00:00.000Z"\nupdatedAt: "2026-12-28T10:00:00.000Z"\nfiles: ${JSON.stringify(files.map(([f, label, x]) => ({ id: f.replace(/\W/g, ""), path: d("v", f), label, ...x })))}\n---\n`);
@@ -31,7 +47,9 @@ const fiche = async (kind, id, title, files, more = "") => {
 await fiche("anime", "essai", "Série d'essai", [["e1.mkv", "S1 É1", { season: 1 }], ["e2.mp4", "S1 É2", { season: 1 }]]);
 await fiche("film", "flac", "Son rare", [["flac.mkv", "flac.mkv"]], "favorite: true\n");
 await fiche("film", "dix", "Dix bits", [["dix.mkv", "dix.mkv"]]);
-await writeFile(d("data/settings.json"), JSON.stringify({ libraryDir: d("biblio"), theme: "dark", subLang: "fre" }));
+await fiche("anime", "ligne", "Anime en ligne", [], "total: 2\n");
+await fiche("film", "torrent", "Film par torrent", [], `source: {"catalog":"imdb","id":"tt0000001"}\n`);
+await writeFile(d("data/settings.json"), JSON.stringify({ torrentioManifestUrl: `${web}/manifest.json`, libraryDir: d("biblio"), theme: "dark", subLang: "fre" }));
 
 // ---------- la fausse télé ----------
 // backgroundThrottling : une vraie télé n'est jamais cachée par la fenêtre du Mac
@@ -66,7 +84,7 @@ window.webapis = {
 window.tizen = { tvinputdevice: { registerKey() {} }, application: { getCurrentApplication: () => ({ exit() { T.quit = true; } }) }, systeminfo: { getCapability: () => "QE55 d'essai" } };`);
 
 const electron = require("electron"), flags = process.platform === "linux" ? ["--no-sandbox"] : [];
-const mac = await _electron.launch({ executablePath: electron, args: [".", ...flags], env: { ...process.env, MILLEMEDIA_DATA: d("data") } }), page = await mac.firstWindow();
+const mac = await _electron.launch({ executablePath: electron, args: [".", ...flags], env: { ...process.env, PATH: `${d("bin")}${path.delimiter}${process.env.PATH}`, MILLEMEDIA_DATA: d("data") } }), page = await mac.firstWindow();
 const box = await _electron.launch({ executablePath: electron, args: [d("tele.cjs"), ...flags] }), tv = await box.firstWindow();
 let failed = 0;
 for (const [n, p] of [["mac", page], ["télé", tv]]) { p.setDefaultTimeout(12_000); p.on("pageerror", (e) => { failed++; console.log(`KO  erreur page (${n}) :`, e.stack ?? e.message); }); }
@@ -124,7 +142,7 @@ await step("naviguer aux flèches", async () => {
 await step("fiche, puis lecture directe avec les bons sous-titres", async () => {
   await go("menu:anime"); await key("ok"); await go("grille:essai"); await key("ok");
   assert.equal(await at(), "regarder"); await shot("5-fiche");
-  await key("b"); assert.equal(await at(), "ep:e1mkv"); await key("h", "ok");
+  await key("b"); assert.equal(await at(), "flux"); await key("b"); assert.equal(await at(), "ep:e1mkv"); await key("h", "h", "ok");
   await until("ça joue", async () => { const s = await vid(); if (s.t > 1 && /film\.mkv$/.test(s.url) && s.w === 1280) return s; throw new Error(JSON.stringify({ ...s, log: await tv.evaluate(() => TV.log), vue: await tv.evaluate(() => document.visibilityState) })); });
   await until("sous-titre français", async () => { const s = await vid(); return s.sub && Math.abs(Number(s.sub.match(/\d+/)[0]) - s.t) < 1.5; });
   await shot("6-lecteur");
@@ -185,6 +203,50 @@ await step("« Regarder sur la télé » depuis le lecteur du Mac", async () => 
   await until("la télé joue", async () => { const s = await vid(); return s.open && s.t > 0.5; });
   await page.locator(".cast").waitFor(); await shot("mac-sur-la-tele", page);
   await page.locator(".ctl .mid").getByRole("button", { name: /pause/i }).click();
+  await until("pause depuis le Mac", async () => (await vid()).paused);
+});
+const one = (id) => page.evaluate((i) => window.bridge.call("init", []).then((r) => r.ok.items.find((y) => y.id === i)), id);
+const out = async () => { await tv.locator(".player.idle").waitFor({ timeout: 9000 }); await key("retour"); await tv.locator(".player").waitFor({ state: "detached" }); };
+await step("anime sans fichier : ani-cli depuis la télécommande", async () => {
+  await page.locator(".cast").getByRole("button", { name: "Arrêter" }).click(); await until("arrêtée", async () => !(await vid()).open); await page.keyboard.press("Escape"); await page.locator("video").waitFor({ state: "detached" });
+  await key("retour"); await go("menu:anime"); await key("ok"); await go("grille:ligne"); await key("ok");
+  assert.match(await tv.locator('[data-k="regarder"]').textContent(), /Regarder Épisode 1/); await shot("11-anime-en-ligne");
+  await key("ok"); await until("ça joue", async () => { const s = await vid(); if (/m3u8$/.test(s.url) && s.t > 1 && s.w === 1280 && s.sub === "English line") return s; throw new Error(JSON.stringify({ ...s, note: await tv.locator(".note").textContent() })); }, 20_000);
+  await media(417); await until("saut", async () => (await vid()).t > 28, 20_000);
+  await out(); await until("position retenue", async () => (await one("ligne")).flux?.position.value >= 28);
+  await tv.getByText("Reprendre Épisode 1").waitFor(); await key("ok");
+  await until("reprise", async () => (await vid()).t > 27, 20_000);
+  await until("épisode 2 tout seul", async () => /Épisode 2/.test(await tv.locator(".r-top").textContent()) && (await vid()).t > 0.5 && (await vid()).t < 8, 40_000);
+  await until("fini", async () => !(await vid()).open, 30_000);
+  await until("épisodes comptés", async () => (await one("ligne")).progress === 2);
+  assert.deepEqual((await readFile(d("appels"), "utf8")).trim().split("\n"), ["1", "2"], "le lien déjà trouvé sert à reprendre");
+});
+await step("film sans fichier : liste Torrentio, puis torrent lu tel quel", async () => {
+  const { default: WebTorrent } = await import("webtorrent"), { Server } = await import("bittorrent-tracker"), tracker = new Server({ udp: false, ws: false, stats: false });
+  await new Promise((ok) => tracker.listen(0, "127.0.0.1", ok));
+  const announce = `http://127.0.0.1:${tracker.http.address().port}/announce`, seeder = new WebTorrent({ dht: false, lsd: false, natUpnp: false, natPmp: false });
+  const t = await new Promise((ok, ko) => { seeder.on("error", ko); seeder.seed(d("v/e1.mkv"), { announce: [announce] }, ok); });
+  try {
+    const s = (title) => ({ name: "Torrentio\n1080p", title, infoHash: t.infoHash, fileIdx: 0, sources: [`tracker:${announce}`] });
+    streams = [s("Essai 1080p WEB 👤 12 💾 1.4 GB\n🇫🇷"), { ...s("Essai 720p"), name: "Torrentio\n720p" }];
+    await key("retour"); await go("menu:film"); await key("ok"); await go("grille:torrent"); await key("ok", "ok");
+    await tv.locator(".fenetre.flux").waitFor(); assert.match(await at(), /^choix:/); await shot("12-torrentio");
+    assert.deepEqual(await tv.locator(".fenetre h3").allTextContents(), ["1080p", "720p"]);
+    await key("b"); assert.match(await at(), /^choix:/); await key("h", "retour"); assert.equal(await at(), "regarder", "Retour ferme la liste");
+    await key("ok"); await tv.locator(".fenetre.flux").waitFor(); await key("ok");
+    await until("fichier direct", async () => { const v = await vid(); return /film\.mkv$/.test(v.url) && v.t > 1; }, 40_000);
+    await media(417); await until("saut", async () => (await vid()).t > 30, 20_000);
+    await out(); await until("position retenue", async () => (await one("torrent")).flux?.position.value >= 30);
+  } finally { await new Promise((ok) => seeder.destroy(ok)); await new Promise((ok) => tracker.close(ok)); }
+});
+await step("streaming lancé sur le Mac, envoyé à la télé", async () => {
+  await page.locator(".side").getByRole("button", { name: "Anime" }).click(); await page.locator(".card").filter({ hasText: "Anime en ligne" }).click();
+  await page.evaluate(() => window.bridge.call("update", ["ligne", { progress: 0 }]));
+  await page.getByRole("button", { name: "Regarder en streaming" }).click(); await page.locator("video").waitFor({ timeout: 20_000 });
+  await page.getByText("English line").waitFor({ timeout: 20_000 }); await page.mouse.move(400, 400); await page.mouse.move(420, 420);
+  await page.getByRole("button", { name: /télé/i }).click();
+  await until("la télé joue", async () => { const s = await vid(); return s.open && s.t > 0.5 && s.sub === "English line"; }, 30_000);
+  await page.locator(".cast").waitFor(); await page.locator(".ctl .mid").getByRole("button", { name: /pause/i }).click();
   await until("pause depuis le Mac", async () => (await vid()).paused);
 });
 await step("oublier la télé coupe tout, et elle redemande", async () => {

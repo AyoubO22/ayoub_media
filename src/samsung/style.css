@@ -145,6 +145,11 @@ button.card.sel { box-shadow: none; }
 .accueil .spin { position: static; margin: 0; border-color: var(--press); border-top-color: var(--ink); }
 .voile { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .6); }
 .fenetre { padding: 48px 56px; border-radius: 34px; background: var(--bg); text-align: center; box-shadow: 0 0 0 2px var(--line); }
+/* la liste des flux : une fenêtre haute qui défile */
+.fenetre.flux { width: 1000px; text-align: left; }
+.fenetre.flux .view { height: 640px; margin-top: 24px; }
+.fenetre.flux .roll { padding: 6px 8px; }
+.fenetre.flux .ep small { display: block; margin: 4px 0 0; }
 .fenetre footer { display: flex; justify-content: center; margin-top: 32px; }
 .fenetre footer * + * { margin-left: 20px; }
 

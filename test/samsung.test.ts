@@ -37,7 +37,7 @@ test("télé : pistes choisies d'après les réglages", () => {
 });
 
 test("télé : la liste annonce tout le film", () => {
-  const l = new TvFlux("x", "/x", { duration: 25, audio: 0, copy: true }).list();
+  const l = new TvFlux(["-i", "x"], "/x", { duration: 25, audio: 0, copy: true }).list();
   assert.equal(l.match(/#EXTINF/g)!.length, 3);
   assert.match(l, /#EXTINF:1\.000,\n2\.ts\n#EXT-X-ENDLIST/);
 });
@@ -47,9 +47,14 @@ test("télé : rien pour un inconnu, un site web ou une télé refusée", async 
   await writeFile(file, "0123456789");
   const env = {
     linked: () => linked, link: async (t: LinkedTv) => { linked.push(t); }, changed() {}, library: () => ({ look: { palette: "rouge", theme: "dark" as const }, items: [] }),
-    path: async () => file, info: async () => info(), resume: () => 12, langs: () => ({ audio: "", sub: "fre", online: false }), state() {}, tmp: dir,
+    source: async (_: string, id: string) => {
+      if (id === "lent") await new Promise<void>((ok) => { free = ok; });
+      if (id !== "flux~jeton~1") return { name: file, file, input: [], info: info() };
+      return { name: "Film.mkv", input: [], info: info(), reply: async (_m: string, range?: string) => { asked.push(range ?? ""); return new Response("345", { status: 206, headers: { "content-range": "bytes 3-5/10", "content-length": "3", "x-secret": "non" } }); } };
+    }, streams: async (id: string) => [{ id: "flux~jeton~1", quality: "1080p", langs: id, note: "" }], resume: () => 12, langs: () => ({ audio: "", sub: "fre", online: false }), state() {}, tmp: dir,
   } as unknown as TvEnv;
-  const s = new TvServer(env);
+  let free = () => {};
+  const asked: string[] = [], s = new TvServer(env);
   await s.start(0);
   const port = (s as unknown as { server: http.Server }).server.address() as { port: number };
   const go = (p: string, o: { headers?: Record<string, string>; body?: unknown } = {}) => new Promise<{ code: number; text: string; h: http.IncomingHttpHeaders }>((ok, no) => {
@@ -82,6 +87,20 @@ test("télé : rien pour un inconnu, un site web ou une télé refusée", async 
     const r = await go(o.url, { headers: { range: "bytes=2-4" } });
     assert.deepEqual([r.code, r.text, r.h["content-range"]], [206, "234", "bytes 2-4/10"]);
     assert.equal((await go(o.url.replace(/^\/\w+/, "/devine"))).code, 401);
+    // un flux passe par le Mac, morceau par morceau
+    assert.equal(JSON.parse((await go("/api/flux", { headers: ok, body: { item: "x" } })).text)[0].langs, "x");
+    const f = JSON.parse((await go("/api/ouvrir", { headers: ok, body: { item: "x", file: "flux~jeton~1" } })).text), g = await go(f.url, { headers: { range: "bytes=3-5" } });
+    assert.match(f.url, /film\.mkv$/);
+    assert.deepEqual([g.code, g.text, g.h["content-range"], g.h["x-secret"], asked], [206, "345", "bytes 3-5/10", undefined, ["bytes=3-5"]]);
+    // la fin d'un ancien épisode ne ferme pas le nouveau, et une recherche abandonnée ne s'ouvre pas
+    await go("/api/etat", { headers: ok, body: { item: "x", file: "y", end: true } });
+    assert.equal((await go(f.url)).code, 206);
+    const late = go("/api/ouvrir", { headers: ok, body: { item: "x", file: "lent" } });
+    await new Promise((r) => setTimeout(r, 50));
+    await go("/api/etat", { headers: ok, body: { item: "x", file: "lent", end: true } });
+    free();
+    assert.equal((await late).code, 400);
+    await go("/api/ouvrir", { headers: ok, body: { item: "x", file: "y" } });
     await s.forgot();
     assert.equal((await go(o.url)).code, 401, "l'ancienne adresse ne marche plus");
   } finally { await s.stop(); await rm(dir, { recursive: true, force: true }); }

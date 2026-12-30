@@ -6,12 +6,26 @@ import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import type { VideoInfo } from "../shared/types.ts";
-import type { TvAsk, TvCall, TvCue, TvLibrary, TvOpen, TvOrder, TvState } from "../shared/tv.ts";
+import type { TvAsk, TvCall, TvCue, TvLibrary, TvOpen, TvOrder, TvState, TvStream } from "../shared/tv.ts";
 import { extOf } from "../shared/kinds.ts";
 import { pickTracks, trackName } from "../shared/langs.ts";
 import { byteRange } from "./range.ts";
 import { TvFlux } from "./tvflux.ts";
+
+/** Une vidéo à lire : un fichier, ou un flux que le Mac va chercher. */
+export interface TvSource {
+  /** nom ou chemin : son extension dit le format */
+  name: string;
+  info: VideoInfo;
+  /** ce que ffmpeg ouvre pour convertir */
+  input: string[];
+  sound?: string[];
+  file?: string;
+  /** le flux tel quel, par morceaux ; sans fichier ni lui, le Mac convertit toujours */
+  reply?(method: string, range?: string): Promise<Response>;
+}
 
 /** Une télé acceptée. `key` est l'empreinte de sa clé, pas la clé : elle ne permet pas de se faire passer pour elle. */
 export interface LinkedTv { id: string; name: string; key: string }
@@ -23,8 +37,9 @@ export interface TvEnv {
   library(): Omit<TvLibrary, "base">;
   /** `soft` : minuscule, que la télé étire en un fond flou */
   cover(name: string, soft: boolean): Promise<{ type: string; data: Uint8Array }>;
-  path(item: string, file: string): Promise<string>;
-  info(file: string): Promise<VideoInfo>;
+  source(item: string, file: string): Promise<TvSource>;
+  /** la liste Torrentio d'un film ou du prochain épisode */
+  streams(item: string): Promise<TvStream[]>;
   /** où reprendre, en secondes */
   resume(item: string, file: string): number;
   langs(): { audio: string; sub: string; online: boolean };
@@ -65,7 +80,9 @@ export class TvServer {
   private asked: (TvCall & { key: string; at: number }) | null = null;
   private refused = new Map<string, number>();
   /** une vidéo ouverte par télé ; l'adresse en contient le ticket */
-  private open = new Map<string, { ticket: string; file: string; flux?: TvFlux }>();
+  private open = new Map<string, { ticket: string; source: TvSource; flux?: TvFlux }>();
+  /** la vidéo demandée en dernier par chaque télé : trouver un flux prend du temps, et on peut renoncer avant */
+  private want = new Map<string, { key: string }>();
   private env: TvEnv;
   error = "";
   constructor(env: TvEnv) { this.env = env; }
@@ -150,11 +167,13 @@ export class TvServer {
       switch (second) {
         case "bibliotheque": return this.json(res, { base: `/${this.run}`, ...this.env.library() } satisfies TvLibrary);
         case "ouvrir": return this.json(res, await this.openVideo(tv.id, b as unknown as TvAsk));
+        case "flux": return this.json(res, await this.env.streams(text("item")));
         case "titres": return this.json(res, await this.env.cues(text("item"), text("file"), text("sub")));
         case "chercher": return this.json(res, await this.env.search(text("item"), text("file"), Boolean(b.asked)));
         case "etat": {
           const s = b as unknown as TvState;
-          if (s.end) await this.closeVideos(tv.id);
+          // la fin d'un épisode peut arriver après la demande du suivant
+          if (s.end && this.want.get(tv.id)?.key === `${text("item")} ${text("file")}`) { this.want.delete(tv.id); await this.closeVideos(tv.id); }
           this.env.state({ item: text("item"), file: text("file"), at: Number(s.at) || 0, total: Number(s.total) || 0, paused: Boolean(s.paused), end: Boolean(s.end), ...(s.error ? { error: String(s.error).slice(0, 200) } : {}) });
           return this.json(res, {});
         }
@@ -186,23 +205,40 @@ export class TvServer {
   }
 
   private async openVideo(tv: string, q: TvAsk): Promise<TvOpen> {
-    const item = String(q.item), id = String(q.file), file = await this.env.path(item, id);
-    const i = await this.env.info(file), langs = this.env.langs();
+    const item = String(q.item), id = String(q.file), want = { key: `${item} ${id}` };
+    this.want.set(tv, want);
+    const source = await this.env.source(item, id), { info: i, name: file } = source, langs = this.env.langs();
+    if (this.want.get(tv) !== want) throw new Error("Lecture arrêtée.");
     if (!i.hasVideo) throw new Error("Aucune image dans ce fichier.");
     const pick = pickTracks(i, file, langs.audio, langs.sub), audio = Number.isInteger(q.audio) && i.audio[q.audio!] ? q.audio! : pick.audio;
-    const effort = planFor(file, i, audio, Number(q.effort) || 0);
+    const effort = planFor(file, i, audio, Math.max(source.file || source.reply ? 0 : 1, Number(q.effort) || 0));
+    if (effort && !i.duration) throw new Error("La durée de cette vidéo est inconnue : la télé ne peut pas la lire.");
     await this.closeVideos(tv);
     const ticket = randomBytes(12).toString("hex");
-    const flux = effort ? new TvFlux(file, path.join(this.env.tmp, `tv-${ticket}`), { duration: i.duration, audio, copy: effort === 1 }) : undefined;
-    this.open.set(tv, { ticket, file, flux });
+    const flux = effort ? new TvFlux(source.input, path.join(this.env.tmp, `tv-${ticket}`), { duration: i.duration, audio, copy: effort === 1, sound: source.sound }) : undefined;
+    this.open.set(tv, { ticket, source, flux });
     const subs = i.subs.filter((s) => s.text);
     return {
       url: `/${this.run}/video/${ticket}/${flux ? "film.m3u8" : `film.${extOf(file)}`}`, effort, duration: i.duration,
       at: typeof q.at === "number" ? Math.max(0, q.at) : this.env.resume(item, id),
       audio: i.audio.map((t, n) => ({ name: trackName(t, n), plain: SOUND.test(t.codec) })), audioOn: audio,
-      subs: subs.map((s, n) => ({ id: s.id, name: trackName(s, n) })), subOn: pick.sub,
+      subs: subs.map((s, n) => ({ id: s.id, name: trackName(s, n) })), subOn: pick.sub || (subs.some((s) => s.id === "remote") ? "remote" : ""),
       ...(langs.online ? { search: pick.lack ? "auto" : "ask" } : {}),
     };
+  }
+
+  /** Un flux qui passe par le Mac sans être converti. */
+  private async relay(req: IncomingMessage, res: ServerResponse, s: TvSource) {
+    const r = await s.reply!(req.method === "HEAD" ? "HEAD" : "GET", req.headers.range);
+    const h: Record<string, string> = { "Content-Type": TYPES[extOf(s.name)] ?? "application/octet-stream", "Accept-Ranges": "bytes" };
+    for (const k of ["content-length", "content-range"]) { const v = r.headers.get(k); if (v) h[k] = v; }
+    if (res.destroyed) return void r.body?.cancel();
+    res.writeHead(r.status, h);
+    if (!r.body) return void res.end();
+    const body = Readable.fromWeb(r.body as import("node:stream/web").ReadableStream);
+    body.on("error", (e) => { console.error("[tv]", e.message); res.destroy(); });
+    res.on("close", () => body.destroy());
+    body.pipe(res);
   }
 
   /** Images, vidéos et ordres : la télé les ouvre par leur seule adresse, d'où le début secret. */
@@ -225,7 +261,8 @@ export class TvServer {
     if (!o) return this.fail(res, 404, "Introuvable.");
     if (part.endsWith(".m3u8") && o.flux) return void res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl", "Cache-Control": "no-store" }).end(o.flux.list());
     const n = o.flux && part.match(/^(\d{1,6})\.ts$/);
-    const file = !o.flux ? o.file : n ? await o.flux.segment(Number(n[1])) : null;
+    if (!o.flux && o.source.reply) return this.relay(req, res, o.source);
+    const file = !o.flux ? o.source.file : n ? await o.flux.segment(Number(n[1])) : null;
     if (!file) return this.fail(res, 404, "Introuvable.");
     const { size } = await stat(file), r = byteRange(req.headers.range, size);
     if (!r) return void res.writeHead(416, { "Content-Range": `bytes */${size}` }).end();

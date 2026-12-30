@@ -33,8 +33,15 @@ const now = () => { if (!p) return 0; if (p.aim !== null) return p.aim; return p
 const state = (end?: boolean, error?: string): TvState => ({ item: p!.item.id, file: p!.file, at: Math.round(now() * 10) / 10, total: p!.total, paused: p!.paused, end, error });
 const tell = (s: TvState) => { told = Date.now(); call("etat", s, 5000).catch(() => {}); };
 const awake = (on: boolean) => quiet(() => { const c = webapis.appcommon, s = c.AppCommonScreenSaverState; c.setScreenSaver(on ? s.SCREEN_SAVER_OFF : s.SCREEN_SAVER_ON); });
-const label = (i: TvItem, id: string) => { for (const f of i.files) if (f.id === id) return i.files.length > 1 ? f.label : ""; return ""; };
-const after = (i: TvItem, id: string) => { for (let n = 0; n < i.files.length - 1; n++) if (i.files[n].id === id) return i.files[n + 1].id; return ""; };
+const label = (i: TvItem, id: string) => {
+  const ani = /^flux~ani~(\d+)$/.exec(id);
+  if (ani && id !== i.flux.id) return `Épisode ${ani[1]}`;
+  if (id.indexOf("flux~") === 0) return i.flux.label;
+  for (const f of i.files) if (f.id === id) return i.files.length > 1 ? f.label : ""; return ""; };
+const after = (i: TvItem, id: string) => {
+  const ani = /^flux~ani~(\d+)$/.exec(id);
+  if (ani) return +ani[1] < i.flux.last ? `flux~ani~${+ani[1] + 1}` : "";
+  for (let n = 0; n < i.files.length - 1; n++) if (i.files[n].id === id) return i.files[n + 1].id; return ""; };
 
 /** Lance un fichier. `end` est appelé quand on quitte le lecteur. */
 export function start(root: HTMLElement, l: TvLibrary, item: TvItem, file: string, want: Wanted, end: (last: TvState) => void) {
@@ -66,8 +73,11 @@ function load(q: { at?: number; audio?: number }, effort: number) {
     else if (me.o && me.o.effort < 2) load({ at: now() || q.at, audio: me.o.audioOn }, me.o.effort + 1);
     else fail(`La télé n'arrive pas à lire cette vidéo (${why(e)}).`);
   };
-  call<TvOpen>("ouvrir", { item: me.item.id, file: me.file, at: q.at, audio: q.audio, effort }, 60000).then((o) => {
+  // ani-cli et les torrents mettent parfois une minute à répondre
+  if (me.file.indexOf("flux~") === 0) note("Recherche de la vidéo…");
+  call<TvOpen>("ouvrir", { item: me.item.id, file: me.file, at: q.at, audio: q.audio, effort }, 150000).then((o) => {
     if (!live()) return;
+    note("");
     const first = !me.o;
     me.o = o;
     me.total = o.duration || me.total;
@@ -215,7 +225,8 @@ function search(asked: boolean) {
     let had = false;
     for (const x of me.extra) if (x.id === r.id) had = true;
     if (!had) me.extra.push(r);
-    if (asked || !me.sub) pickSub(r.id);
+    // trouvés tout seuls : ils remplacent ceux d'ani-cli, pas un choix fait entre-temps
+    if (asked || !me.sub || me.sub === "remote") pickSub(r.id);
   }, (e: Error) => { if (p === me && asked) note(e.message, 5000); });
 }
 
@@ -229,6 +240,7 @@ function note(text: string, ms?: number) {
 }
 function busy(on: boolean) { ui.root.classList.toggle("wait", on); }
 function fail(text: string) {
+  note("");
   busy(false);
   empty(ui.oops);
   ui.oops.appendChild(h("p", null, text));

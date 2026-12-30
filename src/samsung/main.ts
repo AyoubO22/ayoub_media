@@ -1,5 +1,5 @@
 // L'app Millemedia de la télé : les mêmes écrans que sur le Mac, conduits avec les flèches, OK et Retour.
-import type { TvFile, TvItem, TvLibrary, TvOrder } from "../shared/tv.ts";
+import { CHOICE, type TvFile, type TvItem, type TvLibrary, type TvOrder, type TvStream } from "../shared/tv.ts";
 import { call, address, find, kept, known, link, listen, tryAddress, type Oops } from "./mac.ts";
 import { empty, entry, focus, h, icon, layer, move, roll, shown, type Way } from "./dom.ts";
 import { aim, clock, giveCues, hide, leave, playing, press, start, toggle, type Wanted } from "./player.ts";
@@ -16,6 +16,8 @@ let lib: TvLibrary | null = null, view: View = "accueil", filter = "tout", openI
 
 const item = (id: string): TvItem | null => { for (const i of lib!.items) if (i.id === id) return i; return null; };
 const file = (i: TvItem): TvFile => { for (const f of i.files) if (f.id === i.next) return f; return i.files[0]; };
+/** Rien sur le Mac pour ce titre : il se regarde en streaming. */
+const online = (i: TvItem) => i.files[0].id === i.flux.id;
 const begun = (f: TvFile) => Boolean(f.at && f.at > 5 && !f.done);
 
 // ---------- pièces communes ----------
@@ -35,15 +37,15 @@ function stars(r: number, size: number) {
 const card = (i: TvItem, zone: string) => btn("card", `${zone}:${i.id}`, () => show(i.id),
   h("span", { class: "card-art" }, cover(i), i.fav ? h("span", { class: "fav" }, icon("coeur", 22, true)) : null, i.part > 0 && i.part < 1 ? bar(i.part) : null),
   h("b", null, i.title), i.year || i.by ? h("small", null, i.year || i.by) : null, i.rating ? stars(i.rating, 20) : null);
-const under = (i: TvItem) => { const f = file(i), t = []; if (i.files.length > 1) t.push(f.label); if (begun(f) && f.total) t.push(`encore ${Math.max(1, Math.round((f.total - f.at!) / 60))} min`); return t.join(", ") || i.year || ""; };
+const under = (i: TvItem) => { const f = file(i), t = []; if (i.files.length > 1 || (online(i) && f.label)) t.push(f.label); if (begun(f) && f.total) t.push(`encore ${Math.max(1, Math.round((f.total - f.at!) / 60))} min`); return t.join(", ") || i.year || ""; };
 
 // ---------- écrans ----------
 const pill = (v: (typeof VIEWS)[number]) => h("button", { "data-f": true, "data-k": `menu:${v.id}`, "data-first": v.id === view, tabindex: -1, "aria-current": v.id === view ? "page" : null, onclick: () => go(v.id) }, icon(v.id, 36), v.label);
 function side() { const l: HTMLElement[] = []; for (const v of VIEWS) l.push(pill(v)); return h("nav", { class: "side", "data-zone": "menu" }, l); }
 
 function home() {
-  const all = lib!.items, on: TvItem[] = [], ready: TvItem[] = [], fav: TvItem[] = [];
-  for (const i of all) { if (begun(file(i)) || (i.status === "encours" && i.used)) on.push(i); else if (i.status !== "termine" && i.status !== "abandonne") ready.push(i); if (i.fav) fav.push(i); }
+  const all = lib!.items, on: TvItem[] = [], ready: TvItem[] = [], stream: TvItem[] = [], fav: TvItem[] = [];
+  for (const i of all) { if (begun(file(i)) || (i.status === "encours" && i.used)) on.push(i); else if (i.status !== "termine" && i.status !== "abandonne") (online(i) ? stream : ready).push(i); if (i.fav) fav.push(i); }
   on.sort((a, b) => (a.used < b.used ? 1 : -1));
   const recent = all.slice().sort((a, b) => (a.added < b.added ? 1 : -1)), first = on[0], now = new Date();
   const strip = (title: string, l: TvItem[], k: string) => {
@@ -63,8 +65,8 @@ function home() {
       first ? h("section", { class: "resume", "data-zone": "reprise" }, first.cover ? h("img", { class: "resume-bg", alt: "", src: address(`${lib!.base}/pochette/${encodeURIComponent(first.cover)}/flou`) }) : null, h("span", { class: "resume-voile" }), h("span", { class: "resume-art" }, cover(first)),
         h("div", { class: "resume-txt" }, h("h2", null, first.title), h("p", null, under(first)), bar(first.part),
           h("div", { class: "row" }, h("button", { class: "primary", "data-f": true, "data-first": true, "data-k": "reprendre", tabindex: -1, onclick: () => watch(first, first.next, {}) }, icon("lire", 30, true), begun(file(first)) ? "Reprendre" : "Regarder"), btn("", `fiche:${first.id}`, () => show(first.id), "Voir la fiche")))) : null,
-      strip("Prêts à regarder", ready, "prets"), strip("Ajoutés récemment", recent, "recents"), strip("Favoris", fav, "favoris"),
-      all.length ? null : h("div", { class: "empty" }, h("h1", null, "Rien à regarder"), h("p", null, "Ajoute des fichiers vidéo à tes films, séries et anime sur ton Mac : ils arriveront ici.")))));
+      strip("Prêts à regarder", ready, "prets"), strip("En streaming", stream, "flux"), strip("Ajoutés récemment", recent, "recents"), strip("Favoris", fav, "favoris"),
+      all.length ? null : h("div", { class: "empty" }, h("h1", null, "Rien à regarder"), h("p", null, "Ajoute des films, des séries et des anime sur ton Mac : ils arriveront ici.")))));
 }
 
 function shelf() {
@@ -78,7 +80,7 @@ function shelf() {
   for (const i of l) cards.push(card(i, "grille"));
   return h("div", { class: "pane page" }, roll("y", null,
     h("div", { class: "head" }, h("h1", null, `${l.length} `, h("span", null, l.length > 1 ? v.many : v.one)), h("div", { class: "tabs", "data-zone": "filtres" }, tabs)),
-    cards.length ? h("div", { class: "grid", "data-zone": "grille" }, cards) : h("p", { class: "none" }, filter === "tout" ? "Aucun fichier vidéo ici. Ajoute-les sur ton Mac." : "Rien dans cette liste.")));
+    cards.length ? h("div", { class: "grid", "data-zone": "grille" }, cards) : h("p", { class: "none" }, filter === "tout" ? "Rien ici. Ajoute des titres sur ton Mac." : "Rien dans cette liste.")));
 }
 
 function sheet(i: TvItem) {
@@ -98,8 +100,9 @@ function sheet(i: TvItem) {
   return h("aside", { class: "panel" }, roll("y", null,
     h("div", { class: "hero" }, h("div", { class: "hero-art" }, cover(i)), h("div", { class: "hero-txt" }, h("h1", null, i.title), h("p", null, [i.by, i.year].filter(Boolean).join(", ")), i.rating ? stars(i.rating, 32) : null)),
     h("div", { class: "acts", "data-zone": "actions" },
-      h("button", { class: "primary", "data-f": true, "data-first": true, "data-k": "regarder", tabindex: -1, onclick: () => watch(i, f.id, {}) }, icon("lire", 30, true), h("span", null, many ? `${what} ${f.label}` : begun(f) ? `Reprendre à ${clock(f.at!)}` : what)),
-      begun(f) ? btn("", "debut", () => watch(i, f.id, { at: 0 }), "Depuis le début") : null),
+      h("button", { class: "primary", "data-f": true, "data-first": true, "data-k": "regarder", tabindex: -1, onclick: () => watch(i, f.id, {}) }, icon("lire", 30, true), h("span", null, many || (online(i) && f.label) ? `${what} ${f.label}` : begun(f) ? `Reprendre à ${clock(f.at!)}` : online(i) ? `${what} en streaming` : what)),
+      begun(f) ? btn("", "debut", () => watch(i, f.id, { at: 0 }), "Depuis le début") : null,
+      online(i) ? null : btn("", "flux", () => watch(i, i.flux.id, {}), h("span", null, `Streaming ${i.flux.label}`))),
     i.text ? h("section", null, h("h2", null, "Résumé"), h("p", { class: "synopsis" }, i.text)) : null,
     many ? h("section", { "data-zone": "episodes" }, h("h2", null, "Épisodes"), rows) : null));
 }
@@ -123,7 +126,36 @@ function go(v: View) { openId = ""; if (v !== view) filter = "tout"; view = v; r
 function show(id: string) { const a = document.activeElement; if (!openId) from = (a && a.getAttribute("data-k")) || ""; openId = id; render("regarder"); }
 function shut() { openId = ""; render(from); }
 
+/** La liste Torrentio, rangée par qualité comme sur le Mac. */
+function choose(i: TvItem, want: Wanted) {
+  const was = (document.activeElement && document.activeElement.getAttribute("data-k")) || "";
+  let d: HTMLElement;
+  const shutBox = () => { if (d.parentNode) d.parentNode.removeChild(d); };
+  const stop = () => { shutBox(); focus(byKey(was) || entry(app)); };
+  const close = (k: string) => btn(k, "rester", stop, "Fermer");
+  const about = [i.title, i.flux.label].filter(Boolean).join(", ");
+  d = dialog("Recherche des flux…", about, [close("primary")]);
+  const mine = d, swap = (title: string, text: string, acts: HTMLElement[]) => { shutBox(); d = dialog(title, text, acts); };
+  call<TvStream[]>("flux", { item: i.id }, 60000).then((l) => {
+    if (!mine.parentNode) return;
+    if (!l.length) { swap("Aucun flux disponible", about, [close("primary")]); return; }
+    swap("Streaming", about, [close("")]);
+    const rows: HTMLElement[] = [], by: { [q: string]: TvStream[] } = {}, order: string[] = [];
+    for (const s of l) { if (!by[s.quality]) { by[s.quality] = []; order.push(s.quality); } by[s.quality].push(s); }
+    for (const q of order) {
+      rows.push(h("h3", null, q));
+      for (const s of by[q]) rows.push(btn("ep", `choix:${s.id}`, () => { stop(); watch(i, s.id, want); }, h("span", { class: "txt" }, h("b", null, s.langs || "Langue non précisée"), s.note ? h("small", null, s.note) : null)));
+    }
+    const box = d.querySelector(".fenetre")!;
+    box.classList.add("flux");
+    box.insertBefore(roll("y", null, rows), box.querySelector("footer"));
+    focus(rows[1]);
+    shown();
+  }, (e: Error) => { if (mine.parentNode) swap("Streaming impossible", e.message, [close("primary")]); });
+}
+
 function watch(i: TvItem, f: string, want: Wanted) {
+  if (f === CHOICE) { choose(i, want); return; }
   const a = document.activeElement, back = playing() ? "" : (a && a.getAttribute("data-k")) || "";
   start(document.body, lib!, i, f, want, () => {
     render(back);

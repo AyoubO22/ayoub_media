@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { follow, justOut, rankOf } from "../src/shared/episodes.ts";
+import { follow, justOut, rankOf, upNext } from "../src/shared/episodes.ts";
 import { fromAnilist, fromTvmaze } from "../src/main/releases.ts";
 
 const day = 86_400_000;
@@ -40,4 +40,13 @@ test("pastille du Dock : une longue série en retard ne compte pas, un nouvel é
   const at = (progress: number) => justOut({ status: "encours", progress, addedAt: "2026-01-01" }, sch, now);
   assert.equal(at(0), false); assert.equal(at(900), false);
   assert.equal(at(1179), true); assert.equal(at(1180), false);
+});
+
+test("streaming : le prochain épisode sorti", () => {
+  const item = (x: object) => ({ kind: "anime", status: "encours", addedAt: "2026-01-01", files: [], ...x }) as never;
+  const eps = [1, 2, 3].map((n) => ({ s: 1, n, name: "", t: n < 3 ? 1000 : 9000 })), sch = { ref: "", checked: 0, ended: false, eps };
+  assert.equal(upNext(item({ progress: 1 }), sch, 5000)?.rank, 2);
+  assert.equal(upNext(item({ progress: 2 }), sch, 5000), null);
+  assert.deepEqual(upNext(item({ progress: 4, total: 5 }), undefined, 0), { label: "Épisode 5", rank: 5, n: 5 });
+  assert.equal(upNext(item({ progress: 5, total: 5 }), undefined, 0), null);
 });

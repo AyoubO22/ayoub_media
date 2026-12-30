@@ -52,6 +52,8 @@ export interface Item {
   files: MediaFile[];
   /** lecture en ligne d'un manga : la source choisie et où j'en suis */
   scan?: Scan;
+  /** streaming regardé sur la télé : l'épisode et l'endroit atteint */
+  flux?: { s?: number; n?: number; position: FilePosition };
   /** secondes passées par jour : { "2026-12-25": 1800 } */
   readTime?: Record<string, number>;
   listenTime?: Record<string, number>;

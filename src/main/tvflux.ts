@@ -9,6 +9,9 @@ import { ffmpegPath } from "./ffmpeg.ts";
 /** Morceaux préparés d'avance, et gardés derrière. */
 const AHEAD = 12, BEHIND = 4;
 
+/** `sound` : le son, quand il est à une autre adresse que l'image. */
+export interface FluxPlan { duration: number; audio: number; copy: boolean; sound?: string[] }
+
 export class TvFlux {
   private child?: ChildProcess;
   private from = -1;
@@ -21,11 +24,12 @@ export class TvFlux {
   /** Une image copiée se coupe seulement aux images clés, souvent espacées de 10 s : des morceaux plus longs qu'elles restent alignés sur la liste. */
   readonly step: number;
   readonly count: number;
-  private file: string;
+  private input: string[];
   private dir: string;
-  private o: { duration: number; audio: number; copy: boolean };
-  constructor(file: string, dir: string, o: { duration: number; audio: number; copy: boolean }) {
-    this.file = file; this.dir = dir; this.o = o;
+  private o: FluxPlan;
+  /** `input` : ce que ffmpeg ouvre, « -i » compris. */
+  constructor(input: string[], dir: string, o: FluxPlan) {
+    this.input = input; this.dir = dir; this.o = o;
     this.step = o.copy ? 12 : 6;
     this.count = Math.max(1, Math.ceil(o.duration / this.step - 0.02));
   }
@@ -43,9 +47,9 @@ export class TvFlux {
     await rm(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await mkdir(this.dir, { recursive: true });
     this.from = n; this.over = false; this.held = false; this.failed = "";
-    const at = n * this.step, { copy, audio } = this.o;
-    const p = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-ss", String(at), "-copyts", "-start_at_zero", "-i", this.file,
-      "-map", "0:V:0", "-map", `0:a:${audio}?`, "-sn", "-dn", "-map_chapters", "-1",
+    const at = n * this.step, { copy, audio, sound = [] } = this.o, seek = ["-ss", String(at)];
+    const p = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-copyts", "-start_at_zero", ...seek, ...this.input, ...(sound.length ? [...seek, ...sound] : []),
+      "-map", "0:V:0", "-map", sound.length ? "1:a:0?" : `0:a:${audio}?`, "-sn", "-dn", "-map_chapters", "-1",
       ...(copy ? ["-c:v", "copy"] : ["-vf", "scale='min(1920,iw)':-2", "-pix_fmt", "yuv420p", ...(process.platform === "darwin" ? ["-c:v", "h264_videotoolbox", "-b:v", "10M", "-allow_sw", "1"] : ["-c:v", "libx264", "-preset", "veryfast"]), "-force_key_frames", `expr:gte(t,${at}+n_forced*${this.step})`]),
       // le Dolby Digital passe sur toutes les Samsung, en stéréo comme en 5.1
       "-c:a", "ac3", "-b:a", "640k", "-max_muxing_queue_size", "2048", "-avoid_negative_ts", "disabled",
@@ -65,7 +69,8 @@ export class TvFlux {
     this.turn = this.turn.then(async () => {
       if (this.closed || existsSync(this.name(n))) return;
       const last = await this.last();
-      if (this.from < 0 || n < this.from || n <= last || (n > last + 3 && !this.over)) await this.start(n);
+      // arrêté avant la fin : un lien coupé en route, on repart de là
+      if (this.from < 0 || n < this.from || n <= last || (n > last + 3 && !this.over) || (this.over && n < this.count - 1)) await this.start(n);
     }).catch((e) => { this.failed = (e as Error).message; });
     await this.turn;
     for (const end = Date.now() + 45_000; Date.now() < end; await new Promise((r) => setTimeout(r, 80))) {

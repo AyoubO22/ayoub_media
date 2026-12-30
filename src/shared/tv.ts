@@ -5,11 +5,19 @@ import type { Kind, Status } from "./types.ts";
 export const TV_PORT = 48620;
 
 export interface TvFile { id: string; label: string; season?: number; at?: number; total?: number; done?: boolean }
+/** Le streaming se demande comme un fichier : `flux~ani~5` (ani-cli, épisode 5), `flux~jeton~…` (un flux choisi), ou CHOICE, à choisir d'abord dans la liste Torrentio. */
+export const CHOICE = "flux~choix";
+/** `last` : dernier épisode sorti, 0 s'il est inconnu. */
+export interface TvFlux extends TvFile { last: number }
+/** Une ligne de la liste Torrentio. */
+export interface TvStream { id: string; quality: string; langs: string; note: string }
 export interface TvItem {
   id: string; kind: Kind; title: string; by?: string; year?: string; text?: string; cover?: string; status: Status; fav?: boolean; rating?: number;
   added: string; used: string; part: number; files: TvFile[];
   /** le fichier à ouvrir quand on clique sur « Reprendre » */
   next: string;
+  /** le prochain épisode en streaming, ou le film ; aussi dans `files` quand la fiche n'a aucun fichier */
+  flux: TvFlux;
 }
 export interface TvLook { palette: string; theme: "dark" | "light" }
 /** `base` : début secret des adresses d'images et de vidéos ; il change à chaque ouverture de l'app. */
@@ -27,7 +35,7 @@ export interface TvCue { start: number; end: number; text: string }
 export interface TvState { item: string; file: string; at: number; total: number; paused: boolean; end?: boolean; error?: string }
 
 export type TvOrder =
-  | { a: "lire"; item: string; file: string; at: number; audio: number; cues: TvCue[]; name: string }
+  | { a: "lire"; item: string; file: string; at: number; audio?: number; cues: TvCue[]; name: string }
   | { a: "titres"; cues: TvCue[]; name: string }
   | { a: "play" | "pause" | "stop" | "relire" }
   | { a: "aller"; at: number };
