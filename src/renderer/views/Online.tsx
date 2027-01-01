@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Check, ExternalLink, Play } from "lucide-react";
 import type { Item, Online as Found, Scan, ScanFound } from "../../shared/types.ts";
-import { code, follow, out } from "../../shared/episodes.ts";
+import { upNext } from "../../shared/episodes.ts";
 import { fluxLine } from "../../shared/flux.ts";
 import { PLATFORMS } from "../../shared/platforms.ts";
 import { api } from "../api.ts";
@@ -9,15 +9,7 @@ import { useStore } from "../store.tsx";
 import { Dialog } from "../ui.tsx";
 import { showPane } from "./Prefs.tsx";
 
-/** L'épisode à regarder ensuite : son numéro, son rang dans la liste et son nom. */
-function useNext(item: Item) {
-  const { schedule } = useStore();
-  if (item.kind === "film") return { label: "", rank: 0, n: undefined, s: undefined };
-  const s = schedule(item), now = Date.now();
-  if (!s?.eps.length) { const n = (item.progress ?? 0) + 1; return item.total && n > item.total ? null : { label: `Épisode ${n}`, rank: n, n, s: undefined }; }
-  const f = follow(item, s, now);
-  return f.next && out(f.next, now) ? { label: code(f.next, s), rank: f.seen + 1, n: f.next.n, s: f.next.s } : null;
-}
+function useNext(item: Item) { return upNext(item, useStore().schedule(item), Date.now()); }
 
 /** Les plateformes officielles qui ont ce titre. */
 export function OnlineDialog({ item, onClose }: { item: Item; onClose(): void }) {

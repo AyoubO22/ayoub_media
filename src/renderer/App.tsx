@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { BarChart3, BookOpen, CalendarDays, Clapperboard, Swords, Gamepad2, HardDrive, House, LibraryBig, Plus, Search, Settings as Gear, Tv } from "lucide-react";
 import { KINDS, readerFor } from "../shared/kinds.ts";
 import { api, bridge } from "./api.ts";
-import { importText } from "./ui.tsx";
+import { Dialog, importText } from "./ui.tsx";
 import { justOut } from "../shared/episodes.ts";
 import { StoreProvider, useStore, type View } from "./store.tsx";
 import { Home } from "./views/Home.tsx";
@@ -122,6 +122,19 @@ function DropZone() {
   if (!on) return null;
   return <div className="drop"><div><HardDrive size={30} /><b>{openId ? `Rattacher à « ${byId.get(openId)?.title} »` : "Lâche tes fichiers ici"}</b><small>Ils restent là où ils sont rangés.</small></div></div>;
 }
+/** Une télé demande à être reliée. */
+function TvCall() {
+  const { tv, setTv, run, toast } = useStore();
+  if (!tv?.call) return null;
+  const say = async (yes: boolean) => { const s = await run(api.tvAnswer(yes)); if (s) setTv(s); if (yes && s) toast("Ta télé est reliée."); };
+  return (
+    <Dialog title="Relier cette télé ?" onClose={() => void say(false)}>
+      <p>« {tv.call.name} » veut lire tes films, séries et anime. Accepte seulement si le même code est affiché sur ta télé.</p>
+      <p className="code-tv" aria-label={`Code ${tv.call.code}`}>{tv.call.code}</p>
+      <footer><button onClick={() => void say(false)}>Refuser</button><button className="primary" onClick={() => void say(true)}>Relier la télé</button></footer>
+    </Dialog>
+  );
+}
 /** Sur l'icône du Dock : les séries en cours dont un épisode vient de sortir. */
 function Badge() {
   const { items, schedule } = useStore();
@@ -147,6 +160,7 @@ function Shell() {
         <Badge />
       </div>
       <Back />
+      <TvCall />
       <DropZone />
       <Guard key={playing?.file ?? ""} onError={() => { play(null); toast("Le lecteur a rencontré un problème et s'est fermé.", true); }}><Reader /></Guard>
       {heard && <AudioPlayer key={heard.id + (listening.file.split("~")[1] === undefined ? "" : listening.file.split("~")[0])} item={heard} fileId={listening.file} at={listening.at} />}

@@ -42,3 +42,11 @@ export function justOut(item: Parameters<typeof follow>[0], sch: Schedule, now: 
 
 /** Une série d'une seule saison se passe du numéro de saison. */
 export const code = (e: Episode, sch: Schedule) => (sch.eps[sch.eps.length - 1].s > 1 ? `S${e.s} É${e.n}` : `Épisode ${e.n}`);
+
+/** L'épisode à regarder ensuite : son numéro, son rang dans la liste et son nom ; `null` s'il n'y en a plus de sorti. */
+export function upNext(item: Item, sch: Schedule | undefined, now: number): { label: string; rank: number; n?: number; s?: number } | null {
+  if (item.kind === "film") return { label: "", rank: 0 };
+  if (!sch?.eps.length) { const n = (item.progress ?? 0) + 1; return item.total && n > item.total ? null : { label: `Épisode ${n}`, rank: n, n }; }
+  const f = follow(item, sch, now);
+  return f.next && out(f.next, now) ? { label: code(f.next, sch), rank: f.seen + 1, n: f.next.n, s: f.next.s } : null;
+}

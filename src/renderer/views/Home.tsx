@@ -1,9 +1,9 @@
 import { FileDown, HardDrive, Play, Plus, Search, Shuffle } from "lucide-react";
-import { KINDS, kindInfo, nextFile } from "../../shared/kinds.ts";
+import { KINDS, kindInfo, nextFile, progressOf } from "../../shared/kinds.ts";
 import type { Item } from "../../shared/types.ts";
 import { coverUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
-import { Card, Cover, Head, Line, Round, Tile, named, progressOf } from "../ui.tsx";
+import { Card, Cover, Head, Line, Round, Tile, named } from "../ui.tsx";
 import { News } from "./Episodes.tsx";
 import { matches } from "./Shelf.tsx";
 import { showPane } from "./Prefs.tsx";

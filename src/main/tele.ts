@@ -137,13 +137,18 @@ export async function castSubs(s: CastSubs) {
 
 const seconds = (list: string) => [...list.matchAll(/#EXTINF:([\d.]+)/g)].reduce((t, m) => t + Number(m[1]), 0);
 
+/** Comment ffmpeg ouvre une vidéo, sur le disque ou en ligne, et son son quand il est à part. */
+export function inputs(src: CastSource): { first: string[]; sound: string[] } {
+  const headers = [src.referer && `Referer: ${src.referer}`, src.origin && `Origin: ${src.origin}`].filter(Boolean).map((l) => `${l}\r\n`).join("");
+  const input = (url: string, list?: boolean) => [...(/^https?:/.test(url) ? ["-user_agent", AGENT, ...(headers ? ["-headers", headers] : []), "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", ...(list ? ["-allowed_extensions", "ALL"] : [])] : []), "-i", url];
+  return { first: input(src.url, src.hls), sound: src.audioUrl ? input(src.audioUrl, /\.m3u8(?:$|[?#])/i.test(src.audioUrl)) : [] };
+}
+
 /** Prépare la vidéo dans `dir`, et rend la main dès qu'il y en a assez pour commencer ; la suite arrive pendant la lecture.
     Sans réencodage dès que l'image est en H.264 8 bits ou en HEVC. */
 // ponytail: toujours depuis le début, donc reprendre au milieu attend jusque-là ; partir de l'image clé voisine si ça gêne
 export async function prepare(c: Work, src: CastSource, o: CastOptions, progress: (p: number) => void, failed: (e: Error) => void) {
-  const headers = [src.referer && `Referer: ${src.referer}`, src.origin && `Origin: ${src.origin}`].filter(Boolean).map((l) => `${l}\r\n`).join("");
-  const input = (url: string, list?: boolean) => [...(/^https?:/.test(url) ? ["-user_agent", AGENT, ...(headers ? ["-headers", headers] : []), "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", ...(list ? ["-allowed_extensions", "ALL"] : [])] : []), "-i", url];
-  const first = input(src.url, src.hls);
+  const { first, sound } = inputs(src);
   const text = (await run(first)).err;
   const p = parseProbe(text);
   const line = text.split("\n").find((l) => /Stream #0:\d+.*: Video: /.test(l) && !l.includes("(attached pic)")) ?? "";
@@ -154,7 +159,7 @@ export async function prepare(c: Work, src: CastSource, o: CastOptions, progress
   const channels = track && ["ac3", "eac3"].includes(track.codec) ? Number(/Audio: e?ac3[^\n]*?, (\d)\.(\d)/.exec(text.split("\n").filter((l) => /Stream #0:\d+.*: Audio: /.test(l))[o.audio] ?? "")?.slice(1, 3).reduce((a, b) => a + Number(b), 0) ?? 0) : 0;
   const surround = channels > 2 && track ? { codec: track.codec === "ac3" ? "ac-3" : "ec-3", channels } : undefined;
   const hls = (name: string) => ["-f", "hls", "-hls_time", "6", "-hls_playlist_type", "event", "-hls_flags", "temp_file", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", `${name}.mp4`, "-hls_segment_filename", path.join(c.dir, `${name}%05d.m4s`), path.join(c.dir, `${name}.m3u8`)];
-  const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-y", ...first, ...(src.audioUrl ? input(src.audioUrl, /\.m3u8(?:$|[?#])/i.test(src.audioUrl)) : []),
+  const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-y", ...first, ...sound,
     "-map", "0:V:0", "-map", audio, "-sn", "-dn", "-map_chapters", "-1",
     ...(copy ? ["-c:v", "copy", ...(p.video.codec === "hevc" ? ["-tag:v", "hvc1"] : [])]
       : ["-vf", "scale='min(1920,iw)':-2", "-pix_fmt", "yuv420p", "-c:v", "h264_videotoolbox", "-b:v", "10M", "-allow_sw", "1", "-force_key_frames", "expr:gte(t,n_forced*6)"]),

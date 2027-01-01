@@ -457,6 +457,7 @@ main:has(.duo) .top::before { display: none; }
 .fenetre h3 { margin: 0 0 4px 16px; color: var(--dim); }
 .rows .vague { color: var(--dim); font-weight: 400; }
 .fenetre .links { gap: 16px; }
+.code-tv { margin-top: 16px; text-align: center; font-size: var(--t8); font-weight: 600; letter-spacing: .24em; text-indent: .24em; font-variant-numeric: tabular-nums; }
 .fenetre footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .fenetre section + .hint { margin-top: 16px; font-size: var(--t2); }
 @keyframes dialog { from { transform: translateY(12px) scale(.985); opacity: 0; } }

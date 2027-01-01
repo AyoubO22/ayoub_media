@@ -8,6 +8,7 @@ Films, séries, anime, mangas, livres et jeux vidéo dans une seule app Mac, ave
 - **Anime** : lancement des épisodes avec `ani-cli`.
 - **Sous-titres en ligne** : pour tes films, séries et anime sans sous-titres dans ta langue, recherche sur OpenSubtitles avec ta clé, par empreinte du fichier puis par titre vérifié.
 - **Sur la télé** : un bouton du lecteur envoie la vidéo à une télé compatible AirPlay ; la lecture, la position et les sous-titres se commandent depuis le Mac.
+- **App pour télé Samsung** (2018 et plus récentes) : les films, séries et anime du Mac, avec le même visuel, à la télécommande. La télé lit les fichiers directement sur le Mac, qui convertit seulement ce qu'elle ne sait pas lire. Les titres sans fichier se regardent en streaming, comme sur le Mac : ani-cli pour les anime, Torrentio pour les films et séries. Elle doit être acceptée une fois sur le Mac, avec un code.
 - **Épisodes** : prochain épisode à voir, avancement par saison, nouveaux épisodes et prochaines sorties sur l'accueil, suites d'anime (TVmaze et AniList), titres français avec une clé TheTVDB. L'app vérifie quand elle est ouverte.
 - **Audiolivres** : chapitres, vitesse, minuterie, reprise ; l'écoute continue pendant que tu navigues ou que tu lis.
 - **Lire en écoutant** : la phrase lue est surlignée dans l'EPUB et la page suit la voix ; un clic sur une phrase y emmène l'audio. Les EPUB déjà synchronisés marchent tout de suite. Pour les autres, le Mac écoute l'audiolivre une fois (Whisper, sans rien envoyer en ligne ; modèle de 148 Mo téléchargé à la première analyse).
@@ -58,3 +59,14 @@ Si tu avais « Ayoub Media », l'ancien nom de l'app, installe Millemedia à la 
 ## Licence
 
 [MIT](LICENSE). Code repris d'autres projets : [THIRD_PARTY.md](THIRD_PARTY.md). La lecture des torrents doit une correction à [yaibnmo](https://github.com/yaibnmo).
+
+## App pour télé Samsung
+
+`npm run tv` fabrique `dist-tv/Millemedia.wgt`. Samsung demande de le signer avec un certificat lié à la télé, créé avec un compte Samsung gratuit.
+
+1. Sur la télé : ouvre **Apps**, tape `12345`, active **Developer mode**, entre l'adresse du Mac, puis redémarre la télé.
+2. Sur le Mac : crée un certificat **Samsung** (pas « Tizen ») dans Tizen Studio, avec la télé connectée.
+3. Signe et installe : `tizen package -t wgt -s <profil> -- dist-tv/app`, `sdb connect <adresse de la télé>`, `tizen install -n Millemedia.wgt -- dist-tv/app`.
+4. Dans Millemedia sur le Mac : Réglages → Comptes → Télé Samsung → **Activer**. Ouvre l'app sur la télé et accepte le code.
+
+Le Mac doit rester allumé, avec Millemedia ouverte, sur le même réseau.

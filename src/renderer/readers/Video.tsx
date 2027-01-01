@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
 import { ArrowLeft, Captions, ExternalLink, FolderOpen, Gauge, Languages, Maximize, Minus, Pause, PictureInPicture2, Play, Plus, RotateCcw, RotateCw, Search, Settings2, SkipForward, Tv, Volume2, VolumeX } from "lucide-react";
-import type { Track, VideoInfo } from "../../shared/types.ts";
+import type { VideoInfo } from "../../shared/types.ts";
+import { cap, DUBBED, lang2, names, pickTracks, trackName } from "../../shared/langs.ts";
 import { api, bridge, fileUrl } from "../api.ts";
 import { useStore } from "../store.tsx";
 import { Cover } from "../ui.tsx";
@@ -9,17 +10,6 @@ import { closeOr, toggleFull, useIdle, useKeys, usePosition, useStored, type Rea
 import { Choice, Slide } from "./chrome.tsx";
 import { parseVtt, type Cue } from "./vtt.ts";
 
-const LANG: Record<string, string> = { fre: "fr", fra: "fr", fr: "fr", vf: "fr", vostfr: "fr", french: "fr", eng: "en", en: "en", english: "en", jpn: "ja", ja: "ja", jp: "ja", ara: "ar", ar: "ar", dut: "nl", nld: "nl", nl: "nl", ger: "de", deu: "de", de: "de", spa: "es", es: "es", ita: "it", it: "it" };
-const lang2 = (l: string) => LANG[l.toLowerCase()] ?? "";
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-const names = new Intl.DisplayNames("fr", { type: "language" });
-// les codes « bibliographiques » de certains .mkv, inconnus du système
-const OLD: Record<string, string> = { chi: "zh", may: "ms", cze: "cs", gre: "el", per: "fa", rum: "ro", slo: "sk", ice: "is", alb: "sq", arm: "hy", geo: "ka", mac: "mk", bur: "my", baq: "eu", wel: "cy", tib: "bo", mao: "mi" };
-const langName = (code: string) => { if (!code || code === "und") return ""; try { return names.of(lang2(code) || OLD[code.toLowerCase()] || code) ?? code; } catch { return code; } };
-const trackName = (t: Track, i: number) => {
-  const n = langName(t.lang);
-  return [n && n[0].toUpperCase() + n.slice(1), t.title.replace(/_/g, " ")].filter(Boolean).join(", ") || `Piste ${i + 1}`;
-};
 const clock = (s: number) => {
   s = Math.max(0, Math.floor(s || 0));
   const m = String(Math.floor((s % 3600) / 60)), sec = String(s % 60).padStart(2, "0");
@@ -45,11 +35,10 @@ async function catchUp(v: HTMLVideoElement, by: number, live: () => boolean, res
 interface Look { color: string; back: string; edge: string; font: string; bold: string; low: number }
 const LOOK: Look = { color: "#ffffff", back: "0", edge: "ombre", font: "sans", bold: "oui", low: 9 };
 const COLORS: [string, string][] = [["#ffffff", "Blanc"], ["#ffe45c", "Jaune"], ["#8fe3ff", "Bleu clair"], ["#a6f0a0", "Vert clair"], ["#ffb3c7", "Rose"], ["#c9c9ce", "Gris"]];
-const DUBBED = /(^|[^a-z])(vf|vff|vfq|vfi|truefrench|french)([^a-z]|$)/i;
 type Mode = "direct" | "copy" | "h264";
 
 export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubtitle, remoteReferer, remoteOrigin, remoteHls }: ReaderProps) {
-  const { settings, run, toast } = useStore();
+  const { settings, run, toast, tv } = useStore();
   const video = useRef<HTMLVideoElement>(null);
   const hls = useRef<Hls | null>(null);
   const sid = useRef(crypto.randomUUID());
@@ -211,17 +200,10 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
     api.videoInfo(item.id, file.id, hevc).then((i) => {
       if (!live) return;
       setInfo(i);
-      const want = lang2(settings.audioLang);
-      const a = Math.max(0, want ? i.audio.findIndex((t) => lang2(t.lang) === want) : 0);
-      const wantSub = lang2(settings.subLang);
-      // sous-titres utiles seulement si l'audio choisi est dans une autre langue
-      if (wantSub && lang2(i.audio[a]?.lang ?? "") !== wantSub) {
-        const list = i.subs.filter((s) => s.text && lang2(s.lang) === wantSub);
-        setSub((list.find((s) => !/forc/i.test(s.title)) ?? list[0])?.id ?? "");
-      }
+      const { audio: a, sub: s, lack } = pickTracks(i, file.path, settings.audioLang, settings.subLang);
+      if (s) setSub(s);
       // rien dans ma langue, ni en sous-titres ni en audio : on cherche en ligne, sans déranger si rien n'est trouvé
-      const dubbed = wantSub === "fr" && DUBBED.test(file.path.split("/").at(-1)!) && !/vost/i.test(file.path);
-      if (i.hasVideo && wantSub && settings.openSubtitlesKey && !dubbed && !i.audio.some((t) => lang2(t.lang) === wantSub) && !i.subs.some((t) => t.text && lang2(t.lang) === wantSub)) void online(wantSub, false);
+      if (lack && settings.openSubtitlesKey) void online(lang2(settings.subLang), false);
       const p = file.position;
       const start = p && !p.done && p.value > 5 ? p.value : 0;
       void load(i.direct && a === 0 ? "direct" : i.copyVideo ? "copy" : "h264", a, start);
@@ -428,7 +410,7 @@ export function VideoPlayer({ item, file, onClose, onNext, remoteUrl, remoteSubt
               </>}
             </Pop>}
             <Pop icon={<Gauge size={18} />} label="Vitesse" off={Boolean(cast)} on={menu === "speed"} toggle={() => setMenu(menu === "speed" ? "" : "speed")}>{[0.75, 1, 1.25, 1.5, 1.75, 2, 3].map((s) => <button key={s} aria-pressed={speed === s} onClick={() => { setSpeed(s); setMenu(""); }}>{s.toLocaleString("fr")}×</button>)}</Pop>
-            {bridge.mac && info?.hasVideo && <button ref={tvButton} className={cast ? "icon on" : "icon"} aria-label="Regarder sur la télé" title="Regarder sur la télé" disabled={Boolean(cast)} onClick={() => void startCast()}><Tv size={18} /></button>}
+            {(bridge.mac || Boolean(tv?.live)) && info?.hasVideo && <button ref={tvButton} className={cast ? "icon on" : "icon"} aria-label="Regarder sur la télé" title="Regarder sur la télé" disabled={Boolean(cast)} onClick={() => void startCast()}><Tv size={18} /></button>}
             {info?.hasVideo && <button className="icon" aria-label="Image dans l'image" title="Image dans l'image" disabled={Boolean(cast)} onClick={() => void (document.pictureInPictureElement ? document.exitPictureInPicture() : video.current?.requestPictureInPicture().catch(() => {}))}><PictureInPicture2 size={18} /></button>}
             <button className="icon" aria-label="Plein écran" title="Plein écran" onClick={toggleFull}><Maximize size={18} /></button>
           </div>

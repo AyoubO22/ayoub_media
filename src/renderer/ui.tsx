@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Heart, Star, Trophy, X } from "lucide-react";
 import type { Item } from "../shared/types.ts";
 import { follow, watched } from "../shared/episodes.ts";
-import { bookProgress, kindInfo } from "../shared/kinds.ts";
+import { kindInfo, progressOf } from "../shared/kinds.ts";
 import { coverUrl } from "./api.ts";
 import { api } from "./api.ts";
 import { useStore } from "./store.tsx";
@@ -78,15 +78,6 @@ export function Stars({ value = 0, onChange, size = 14 }: { value?: number; onCh
         if (d) { e.preventDefault(); onChange(Math.max(0, Math.min(10, value + d)) || undefined); }
       }}>{row}</span>
   );
-}
-
-/** Part déjà vue ou lue, de 0 à 1. */
-export function progressOf(item: Item): number {
-  if (item.kind === "livre" && item.files.some((f) => f.position)) { const b = bookProgress(item); return Math.max(b.read, b.listened); }
-  if (item.total && item.progress && item.kind !== "jeu") return Math.min(1, item.progress / item.total);
-  const f = item.files.length === 1 ? item.files[0].position : undefined;
-  if (f?.total) return f.done ? 1 : Math.min(1, f.value / f.total);
-  return item.files.length > 1 ? item.files.filter((x) => x.position?.done).length / item.files.length : 0;
 }
 
 export function Card({ item, n = 0 }: { item: Item; n?: number }) {
